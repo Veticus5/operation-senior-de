@@ -13,5 +13,10 @@
     "contentHash": "6a5a359b5de25eec",
     "pages": 107,
     "bytes": 1686013
+  },
+  "databricks-platform-delta-lake": {
+    "contentHash": "8d75d2e2320e798a",
+    "pages": 121,
+    "bytes": 1931940
   }
 }
