@@ -293,6 +293,23 @@ Strony Apache Spark i PySpark to dokumentacja wersji **4.3.0**. Lekcja nie ma w�
 | Snowflake: trzy warstwy (storage, compute, cloud services). Zapytania przetwarzają klastry MPP; „Each virtual warehouse is an independent compute cluster". Snowflake zarządza wszystkimi aspektami przechowywania danych (organizacja, rozmiar plików, kompresja, statystyki). Tabele Iceberg trzymają pliki w zewnętrznym storage | [Snowflake: Key concepts and architecture](https://docs.snowflake.com/en/user-guide/intro-key-concepts) |
 | Rozmiar warehouse określa zasoby obliczeniowe klastra; każdy kolejny rozmiar podwaja zużycie kredytów na godzinę | [Snowflake: Overview of warehouses](https://docs.snowflake.com/en/user-guide/warehouses-overview) |
 
+### Knowledge Base, rozdział Apache Spark Fundamentals (2026-11-28)
+
+Rozdział `content/knowledge-base/spark-fundamentals.ts` nie wprowadza nowych faktów. Opiera się na tabeli „Lekcja 00" powyżej. Stron z tej tabeli nie otwierano ponownie: obowiązuje data sprawdzenia lekcji, 2026-11-26, i wersja dokumentacji Apache Spark 4.3.0. Pole `sources` rozdziału zawiera adresy z tamtej tabeli oraz trzy adresy z wcześniejszych wpisów tego pliku: `local[K]` jako K wątków roboczych w jednym procesie (Submitting Applications), mała strona broadcast joina budowana na driverze w Apache Spark (PR #21899) i ograniczenia serverless w Databricks (tylko API Spark Connect). Pilnuje tego test `apps/web/src/knowledge-base/chapter.test.ts`.
+
+**Pomiary.** Rozdział powołuje się na dwa wiersze z `labs/interview_bank/spark_checks.py` (sekcja „Pomiary lokalne" powyżej) i każdy podaje jako wynik lokalnego testu z zakresem (PySpark 4.0.1 i 4.3.0, `local[3]`, ustawienia domyślne, jedna maszyna): „12 partycji na `local[3]`: 12 tasków, jednocześnie najwyżej 3" w części o równoległości oraz „`SELECT … FROM VALUES … WHERE …` + `collect()`: 0 jobów, plan `LocalTableScan`" w błędnych przekonaniach. Labu nie uruchamiano ponownie przy pisaniu rozdziału.
+
+**Ilustracje, nie pomiary.** Dwie tabele z liczbami są podpisane „Ilustracja, nie pomiar" i liczone w pliku rozdziału z danych lekcji:
+
+- zbiór kontra pamięć: maszyna 64 GB, zbiory 4, 40 i 400 GB, kawałki po 128 MB, czyli 32, 320 i 3200 kawałków (ten sam rachunek co w `FitCheck.tsx`), oraz „ponad 6 razy większy" (400 / 64 = 6,25),
+- równoległość: warianty [executory, partycje] = [2, 8], [4, 8], [4, 2], [1, 16] przy 2 rdzeniach na executor. Rdzenie, taski naraz, tury i rdzenie bez pracy liczone tak jak w `ClusterSim.tsx`. Przykład „8 executorów po 4 rdzenie i 4 partycje: 4 taski naraz, 28 rdzeni bez pracy" to pierwsze pytanie quizu lekcji.
+
+Trzy ilustracje (aplikacja Sparka na początku i końcu zapytania, droga wyniku do storage albo do drivera, trzy warstwy w trzech miejscach uruchomienia) są statycznymi schematami. Liczby na pierwszej (2 executory, 4 partycje, 4 taski) są dobrane do przykładu.
+
+Kod PySpark to cztery linie z lekcji, połamane do 44 znaków. Zapytanie SQL obok składa się z odpowiedników SQL, które lekcja podaje przy tych liniach. Scenariusze wyboru narzędzia (opis, uzasadnienie, zastrzeżenie) są importowane z lekcji.
+
+Objaśnienia dopisane, żeby rozdział dało się czytać bez lekcji i bez słownika platformy, pochodzą z istniejących wpisów: Parquet jako format kolumnowy i JVM jako maszyna wirtualna Javy (definicje z `content/glossary.ts`), job jako obliczenie złożone z tasków (tabela „Lekcja 02", Cluster Mode Overview), kroki przed zmianą narzędzia w pandas (sekcje „Load less data" i „Use efficient datatypes" z tabeli „Lekcja 00"). Zdania „samo dużo danych nie jest powodem, żeby sięgać po Sparka" i „ceną są partycje, rozmiar klastra i strojenie" to rozumowanie projektowe z Interview Banku (pytanie `spark-vs-pandas-warehouse`), a nie fakt z dokumentacji.
+
 ### Lekcja 02: Spark Execution Architecture (sprawdzone 2026-11-27)
 
 Strony Apache Spark i PySpark to dokumentacja wersji **4.3.0**. Kod źródłowy: tag `v4.0.1`. Lekcja powołuje się też na wcześniejsze wpisy tego pliku (wartości domyślne AQE i shuffle'u, `spark.task.maxFailures`, `spark.task.cpus`, broadcast budowany na driverze, Spark Connect, serverless bez Spark UI, akumulatory).
