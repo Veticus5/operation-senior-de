@@ -637,6 +637,25 @@ describe('Knowledge Base: liczby w tekście rozdziału Databricks Platform & Del
     expect(tableBy('change-data-feed', '_change_type')).toEqual(delta.cdf.rows.map(r => [r.slice(0, 4).join(', '), r[4], r[5]]));
     expect(tableBy('change-data-feed', '_change_type').map(r => r[1])).toEqual(['update_preimage', 'update_postimage', 'delete']);
   });
+  it('Change Data Feed: zakres jest domknięty, więc następny odczyt zaczyna się od wersji o jeden wyższej', () => {
+    const versions = delta.cdf.rows.map(r => Number(r[5]));
+    const [from, to] = [Math.min(...versions), Math.max(...versions)];
+    expect(delta.cdf.query).toContain(`${from}, ${to})`);
+    expect([from, to]).toEqual([2, 3]);
+    const applySteps = text('change-data-feed');
+    expect(applySteps).toContain(`po przetworzeniu wersji od ${from} do ${to} następny odczyt zaczyna się od wersji ${to + 1}`);
+    expect(applySteps).toContain(`Start od ${to} zastosowałby commit ${to} drugi raz`);
+    for (const type of ['insert', 'update_postimage', 'delete', 'update_preimage']) expect(applySteps).toContain(`<code>${type}</code>`);
+  });
+  it('poprawki po przeglądzie: przykład kosztu MERGE jest możliwy, a skróty o blokadach i znaczniku zniknęły', () => {
+    // 10 wierszy nie może leżeć w 500 plikach. Przykład mówi o 500 wierszach, każdy w innym pliku.
+    expect(text('merge')).toContain('paczka zmienia 500 wierszy, a każdy leży w innym pliku');
+    expect(text('merge')).not.toMatch(/10 wierszy/);
+    const whole = JSON.stringify(chapter);
+    for (const gone of ['Nie ma serwera, który mógłby trzymać blokadę', 'Blokad nie ma.', 'zapisuje znacznik obok pliku', 'nadal jest konfliktem']) expect(whole).not.toContain(gone);
+    for (const kept of ['REORG TABLE … APPLY (PURGE)', 'mutual exclusion']) expect(whole).toContain(kept);
+    expect(chapter.lead.join(' ')).toMatch(/MP3.*wolumenie Unity Catalog.*Parquet to format jednego pliku/);
+  });
   it('architektura: części platformy leżą na tych kontach co w lekcji', () => {
     const [databricks, you] = figureOf('control-compute-storage', 'clusters').panels;
     const names = (owner: string) => delta.arch.boxes.filter(b => b.owner === owner && b.id !== 'storage').map(b => b.name);

@@ -118,6 +118,8 @@ const box = (id: string) => lesson.arch.boxes.find(b => b.id === id)!;
 const node = (id: string) => ({ name: box(id).name, note: box(id).items.join(', ') });
 const salesObjects = lesson.uc.objects.filter(o => o.schema === 'sales').map(o => (o.kind === 'volume' ? `${o.name} (wolumen)` : o.name));
 /** Strzałek nie ma w czcionkach osadzanych w PDF, więc etykieta z lekcji dostaje przecinki. */
+/** Zakres wersji z zapytania CDF lekcji: table_changes('orders', od, do). */
+const [cdfFrom, cdfTo] = lesson.cdf.query.match(/(\d+), (\d+)\)/)!.slice(1).map(Number);
 const noArrow = (text: string) => text.replace(/ → /g, ', ');
 /** Numery części, które opisują kolejne warstwy platformy. Test pilnuje, że zgadzają się z kolejnością części. */
 const layerParts = ['części 1–9', 'części 11 i 12', 'część 13', 'część 14', 'części 14 i 15'];
@@ -132,9 +134,10 @@ export const databricksPlatformDeltaLake: KbChapter = {
   title: 'Databricks Platform & Delta Lake',
   subtitle: 'Skąd katalog z plikami Parquet bierze transakcje, wersje i MERGE. I co Databricks dokłada do Sparka, żeby z silnika powstała platforma: compute, Unity Catalog, Lakeflow i wdrożenia.',
   lessonId: lesson.meta.id,
-  checked: '2026-11-27',
+  checked: '2026-11-28',
   lead: [
     `Ten rozdział ma dwie połowy. Pierwsza tłumaczy Delta Lake: skąd tabela złożona z plików bierze transakcje, wersje, MERGE i cofanie zmian. Druga pokazuje, co Databricks dokłada do Sparka: compute, Unity Catalog, Lakeflow i wdrożenia. Na końcu jest mapa ekosystemu Microsoft i porównanie ze Snowflake i Fabric.`,
+    `Jedno nieporozumienie warto usunąć od razu. Lakehouse nie polega na zamienianiu każdego pliku w tabelę. Nagranie MP3 albo faktura w PDF zostają zwykłymi plikami. Na Databricks trzyma się je w wolumenie Unity Catalog, czyli w katalogu plików z uprawnieniami. Tabelą Delta staje się to, co ma wiersze i kolumny: na przykład lista nagrań ze ścieżką do pliku, długością i datą albo tekst wyciągnięty z faktur. Drugie rozróżnienie: Parquet to format jednego pliku, a Delta to protokół, czyli pliki Parquet plus log, który mówi, które z nich tworzą tabelę.`,
     `Rozdział zakłada, że wiesz, co robi Spark jako silnik (plan, shuffle, partycje), i tego nie powtarza. Tam, gdzie zachowanie wynika z protokołu Delta, tekst mówi o Delcie. Tam, gdzie opisuje Databricks, mówi o Databricks i podaje wersję Databricks Runtime, jeśli podaje ją dokumentacja. Delta Lake uruchamiany poza Databricks może nie mieć opisanych tu automatów.`,
     `Temat nie ma labu w repozytorium. Liczby w tabelach i ilustracjach (pliki, wiersze, dni, megabajty) są dobrane do przykładu. To nie są pomiary. Liczby z dokumentacji są podpisane jako liczby z dokumentacji.`
   ],
@@ -207,7 +210,8 @@ export const databricksPlatformDeltaLake: KbChapter = {
         p(`Checkpoint ma drugą rolę. Po jego zapisaniu Delta może usunąć wpisy logu starsze niż <b>retencja</b> logu, czyli czas ich przechowywania (domyślnie 30 dni). To ogranicza cofanie się do starych wersji niezależnie od VACUUM.`),
         h3('Deletion vectors: zmiana wiersza bez przepisywania pliku'),
         p(`W modelu wyżej zmiana jednego wiersza przepisuje cały plik. Dokumentacja Databricks mówi to samo o tabelach bez deletion vectors. Gdy plik ma 1 GB, a zmienia się jeden wiersz, to dużo pracy.`),
-        p(`Z włączonymi <b>deletion vectors</b> zmiana albo usunięcie wiersza zapisuje obok pliku znacznik „ten wiersz nie obowiązuje”. Czytelnik uwzględnia go przy odczycie. Plik jest fizycznie przepisywany później, na przykład przy OPTIMIZE.`),
+        p(`Z włączonymi <b>deletion vectors</b> plik zostaje na miejscu. Obok niego Delta zapisuje wektor: listę wierszy tego pliku, które już nie obowiązują. Czytelnik pomija je przy odczycie. Wektor potrafi tylko unieważnić wiersz, nowej wartości w nim nie ma. Tak go definiuje protokół Delta. DELETE kończy się więc na wektorze. UPDATE robi dwie rzeczy: unieważnia starą wersję wiersza i zapisuje nową do nowego pliku danych.`),
+        p(`Unieważnione wiersze fizycznie nadal leżą w starym pliku. Znikają dopiero wtedy, gdy plik zostanie przepisany. OPTIMIZE i auto compaction mogą to zrobić, ale dokumentacja Databricks zastrzega, że tego nie gwarantują: plik, który nie jest kandydatem do sklejenia, zostaje bez zmian. Gdy dane muszą zniknąć fizycznie, na przykład po żądaniu usunięcia danych osobowych, kolejność jest jawna. Najpierw <code>REORG TABLE … APPLY (PURGE)</code>, który przepisuje wszystkie pliki z takimi wierszami. Potem VACUUM, bo stare pliki leżą w magazynie, dopóki ich nie usunie.`),
         p(`Zakres: dla tabel Delta deletion vectors trzeba włączyć jawnie, chyba że ustawienie workspace robi to dla nowych tabel. Dokumentacja zaznacza, że ustawienia domyślne różnią się między regionami. Nie zakładaj więc, że są włączone wszędzie.`),
         deeper(
           'Jak to się ma do liter ACID',
@@ -223,7 +227,7 @@ export const databricksPlatformDeltaLake: KbChapter = {
       id: 'rownolegle-zapisy',
       title: 'Dwóch piszących naraz: optimistic concurrency',
       blocks: [
-        p(`W hurtowni równoległe zapisy porządkuje silnik: zakłada blokady albo ustawia transakcje w kolejce. Tabela Delta to pliki. Nie ma serwera, który mógłby trzymać blokadę.`),
+        p(`W hurtowni równoległe zapisy porządkuje silnik: zakłada blokady albo ustawia transakcje w kolejce. Tabela Delta to pliki. W modelu pokazanym niżej nikt nie blokuje tabeli na czas pracy piszącego.`),
         p(`Delta robi więc inaczej. Każdy piszący pracuje tak, jakby był sam: czyta tabelę i zapisuje swoje pliki, nie pytając nikogo o zgodę. Czy wszedł komuś w drogę, sprawdza się dopiero w chwili commitu. To <b>optimistic concurrency control</b>: zakładamy, że konflikty są rzadkie, i sprawdzamy dopiero na końcu.`),
         p(`Dwa joby startują, gdy tabela ma wersję ${last}.`),
         figure(`Ilustracja. Dwa joby piszą do tej samej tabeli. Do chwili commitu żaden nie wie o drugim. Wyróżniony krok to próba zajęcia tego samego numeru commitu: A zdążył pierwszy.`, {
@@ -253,6 +257,12 @@ export const databricksPlatformDeltaLake: KbChapter = {
           `Job A pierwszy zapisuje commit numer ${last + 1}.`,
           `Job B też próbuje zapisać commit numer ${last + 1}, ale taki plik już istnieje. Protokół zabrania nadpisania wpisu w logu, więc B musi sprawdzić, co zrobił A.`
         ),
+        deeper(
+          'Kto pilnuje, że numer dostaje tylko jeden piszący',
+          `Kroki wyżej są ilustracją protokołu, a nie opisem konkretnej instalacji. Zakładają jedno: plik commitu o danym numerze uda się utworzyć tylko jednemu piszącemu. Dokumentacja Delta Lake nazywa ten wymóg mutual exclusion i zaznacza, że nie każdy magazyn spełnia go sam.`,
+          `Dla Azure i GCS open source'owy Delta Lake podaje wbudowane wsparcie zapisów z wielu klastrów. Dla S3 domyślna konfiguracja wymaga, żeby zapisy szły z jednego drivera Sparka, a wariant dla wielu klastrów używa dodatkowej usługi (DynamoDB), która daje brakujące wykluczanie. To zakres Delta Lake poza Databricks. Jak Databricks rozstrzyga commity u siebie, ten rozdział nie opisuje.`,
+          `Zdanie „Delta nie ma blokad ani żadnego serwera” jest więc za mocne. Prawdziwe jest węższe: piszący nie blokują się nawzajem na czas pracy, a spór rozstrzyga się w chwili commitu.`
+        ),
         p(`Wynik zależy od jednego pytania: czy B oparł się na czymś, co A właśnie zmienił? Cztery typowe pary operacji:`),
         table(
           ['Job A i job B', 'Co B przeczytał, a A zmienił', 'Wynik'],
@@ -265,7 +275,7 @@ export const databricksPlatformDeltaLake: KbChapter = {
         p(`Sprawdzanie na poziomie plików bywa zbyt ostrożne. Dwa joby zmieniają różne wiersze, które akurat leżą w jednym pliku, i jeden z nich przegrywa. Na Databricks tabela może mieć <b>row-level concurrency</b>: konflikt jest wtedy sprawdzany na poziomie wierszy, a platforma sama rozstrzyga zapisy do różnych wierszy tego samego pliku.`),
         list(
           `Warunki: Databricks Runtime 14.3 LTS lub nowszy, włączone deletion vectors i tabela bez partycjonowania.`,
-          `Konfliktów jest mniej, ale nie znikają. Zmiana tego samego wiersza nadal jest konfliktem.`,
+          `Konfliktów jest mniej, ale nie znikają. Zmiana tego samego wiersza nadal może skończyć się konfliktem. Zależy to od pary operacji i poziomu izolacji: według tabeli z dokumentacji dwa UPDATE na tym samym wierszu mogą wejść w konflikt na obu poziomach, a INSERT z UPDATE tylko na poziomie Serializable.`,
           `Przy warunkach na typach złożonych, wyrażeniach niedeterministycznych i podzapytaniach wracają reguły na poziomie plików.`,
           `Wykrywanie na poziomie wierszy wydłuża zapis.`
         ),
@@ -310,7 +320,14 @@ export const databricksPlatformDeltaLake: KbChapter = {
         table(['id', 'name', 'tier', 'Co się stało'], mergeResult, 'Ilustracja: wynik wyliczony z reguł klauzul, bez wykonywania SQL. Dla uproszczenia przyjęto, że paczka jest nowsza niż dane w celu.'),
         p(`Dodatkowy warunek po <code>AND</code> pilnuje kolejności. Paczki mogą przyjść nie po kolei i wtedy starsza wersja wiersza nadpisałaby nowszą. Warunek <code>s.updated_at &gt; t.updated_at</code> na to nie pozwala.`),
         h3('Ta sama paczka drugi raz'),
-        p(`Joby padają i są ponawiane, więc ta sama paczka może trafić do tabeli dwa razy. Ładowanie, które można bezpiecznie powtórzyć, nazywa się <b>idempotentnym</b>: druga próba zostawia tabelę w tym samym stanie. MERGE to daje, o ile klucz w <code>ON</code> jest stały. Powtórka trafia wtedy w te same wiersze. Gdy klucz się zmienia, powtórka wstawi nowy wiersz, zamiast zaktualizować stary.`),
+        p(`Joby padają i są ponawiane, więc ta sama paczka może trafić do tabeli dwa razy. Ładowanie, które można bezpiecznie powtórzyć, nazywa się <b>idempotentnym</b>: druga próba zostawia tabelę w tym samym stanie. Sam MERGE tego nie gwarantuje. Potrzebne są cztery rzeczy naraz.`),
+        list(
+          `<b>Klucz w <code>ON</code> jest stały i nigdy nie jest NULL.</b> Powtórka trafia wtedy w te same wiersze. Gdy klucz się zmienia, powtórka wstawi nowy wiersz, zamiast zaktualizować stary. A NULL nie jest równy niczemu, także drugiemu NULL, więc wiersz bez klucza nigdy nie zostanie dopasowany i każda powtórka wstawi go jeszcze raz.`,
+          `<b>Źródło i cel mają najwyżej jeden wiersz na klucz.</b> Deduplikacja musi przy tym za każdym razem wybierać ten sam wiersz, o czym niżej.`,
+          `<b>Przypisania nie zależą od tego, ile razy się wykonają.</b> <code>SET tier = s.tier</code> wstawia wartość ze źródła, więc powtórka niczego nie zmienia. Licznik w rodzaju <code>SET visits = t.visits + 1</code> przy każdej powtórce doda kolejne 1.`,
+          `<b>Warunek kolejności odrzuca to, co już zastosowane.</b> Przy <code>s.updated_at &gt; t.updated_at</code> powtórzona paczka nie jest nowsza od celu, więc dopasowane wiersze zostają bez zmian.`
+        ),
+        p(`Te warunki to rozumowanie projektowe, a nie cytat z dokumentacji. Dokumentacja MERGE o powtórkach nie mówi.`),
         h3('Duplikaty w źródle'),
         p(`Źródło musi być jednoznaczne: najwyżej jeden wiersz na klucz. Gdy nie jest, możliwe są trzy przypadki i każdy kończy się inaczej.`),
         list(
@@ -318,7 +335,7 @@ export const databricksPlatformDeltaLake: KbChapter = {
           `<b>Wyjątek: bezwarunkowy DELETE.</b> Dokumentacja Databricks dopuszcza wtedy wiele dopasowań. Usunięcie wiersza daje ten sam wynik bez względu na to, który wiersz źródła je wywołał.`,
           `<b>Dwa wiersze źródła mają ten sam nowy klucz.</b> Żaden nie jest dopasowany, więc <code>WHEN NOT MATCHED</code> wstawi oba. Powstaje duplikat i nie ma błędu. To wniosek z definicji klauzuli (wstawia wiersz dla każdego niedopasowanego wiersza źródła), a nie wynik uruchomienia.`
         ),
-        p(`Dlatego paczkę deduplikuje się przed MERGE do jednego wiersza na klucz, na przykład podzapytaniem w <code>USING</code>, które zostawia najnowszy wiersz. Usuwa to oba problemy naraz: błąd i cichy duplikat.`),
+        p(`Dlatego paczkę deduplikuje się przed MERGE do jednego wiersza na klucz, na przykład podzapytaniem w <code>USING</code>, które zostawia najnowszy wiersz. Usuwa to oba problemy naraz: błąd i cichy duplikat. Uwaga na remisy. Gdy dwa wiersze mają ten sam <code>updated_at</code>, samo sortowanie po czasie wybierze jeden z nich przypadkowo i powtórka może wybrać drugi. Dodaj drugą kolumnę sortowania, która rozstrzyga remis zawsze tak samo, na przykład numer sekwencji ze źródła.`),
         h3('Usuwanie tego, czego nie ma w źródle'),
         sql(`WHEN NOT MATCHED BY SOURCE\n  THEN DELETE`, 'Trzecia klauzula'),
         p(`Ta klauzula jest dostępna w Databricks SQL i Databricks Runtime 12.2 LTS lub nowszym. Dotyczy trzeciej grupy, czyli wierszy, które są tylko w celu. W przykładzie skasowałaby klientów: ${onlyInTarget.join(' i ')}.`),
@@ -329,7 +346,7 @@ export const databricksPlatformDeltaLake: KbChapter = {
         ),
         h3('Ile kosztuje MERGE'),
         p(`MERGE to join źródła z celem, więc kosztuje jak join. Potem dzieje się to samo co przy UPDATE i DELETE: Delta znajduje pliki z pasującymi wierszami, zapisuje nowe pliki i dodaje commit z akcjami <code>add</code> i <code>remove</code>.`),
-        p(`Stąd koszt, który potrafi zaskoczyć. Przykład: operacja zmienia 10 wierszy, ale są rozsiane po 500 plikach. Bez deletion vectors przepisze 500 plików. Dlatego dane warto układać po kluczu MERGE, o czym jest część o liquid clusteringu. I dlatego małe, częste zmiany są droższe, niż sugeruje liczba wierszy.`),
+        p(`Stąd koszt, który potrafi zaskoczyć. Przykład: paczka zmienia 500 wierszy, a każdy leży w innym pliku. Bez deletion vectors MERGE przepisze 500 plików w całości, choć w każdym zmienia jeden wiersz. Dlatego dane warto układać po kluczu MERGE, o czym jest część o liquid clusteringu. I dlatego małe, częste zmiany są droższe, niż sugeruje liczba wierszy.`),
         p(`Szczegół wersji: od Databricks Runtime 16.0 przy wykrywaniu wielokrotnych dopasowań MERGE bierze pod uwagę także warunki z klauzul <code>WHEN MATCHED</code>, a nie tylko <code>ON</code>.`),
         known(
           'W dbt',
@@ -381,7 +398,7 @@ export const databricksPlatformDeltaLake: KbChapter = {
         p(`Żeby odczytać starszą wersję, potrzebne są więc dwie rzeczy naraz: jej wpis w logu i jej pliki danych. Każda ma własną retencję.`),
         list(
           `<b>Usunięte pliki danych</b>: właściwość <code>delta.deletedFileRetentionDuration</code>, domyślnie ${tt.fileRetentionDays} dni. Sprząta VACUUM, gdy ktoś go uruchomi.`,
-          `<b>Wpisy logu</b>: właściwość <code>delta.logRetentionDuration</code>, domyślnie ${tt.logRetentionDays} dni. Sprząta Delta, automatycznie po zapisie checkpointu.`
+          `<b>Wpisy logu</b>: właściwość <code>delta.logRetentionDuration</code>, domyślnie ${tt.logRetentionDays} dni. Sprząta Delta, automatycznie i asynchronicznie po zapisie checkpointu. VACUUM nie ma na to wpływu.`
         ),
         p(`Weźmy tabelę <code>orders</code> z części o logu. Jej pięć commitów powstało w dniach od 0 do 4. Które wersje da się odczytać później?`),
         table(
@@ -399,11 +416,13 @@ export const databricksPlatformDeltaLake: KbChapter = {
         h3('Dłuższe okno i jego koszt'),
         p(`Żeby cofać się o 30 dni, obie retencje muszą na to pozwalać. Od Databricks Runtime 18.0 retencja logu nie może być krótsza niż retencja plików.`),
         p(`Koszt: każdy przepisany plik leży w magazynie przez cały okres retencji. Jeśli tabela codziennie przepisuje większość danych, przy 30 dniach trzyma ich wielokrotność.`),
-        p(`VACUUM ma dwa tryby: FULL (domyślny) i LITE. LITE korzysta z logu, zamiast listować cały katalog. Dokumentacja Databricks podaje dla niego dwie różne wersje minimalne (16.1 i 16.4 LTS), więc sprawdź swoją.`),
+        h3('FULL i LITE'),
+        p(`VACUUM ma dwa tryby. <b>FULL</b> (domyślny) listuje cały katalog tabeli i porównuje go z logiem. Usuwa więc także pliki, których log nigdy nie znał, o ile są starsze niż próg retencji. Tak znikają dwa pliki po przerwanym jobie z pierwszej części.`),
+        p(`<b>LITE</b> katalogu nie listuje. Bierze z logu pliki, które wypadły z okna retencji. Jest tańszy, ale plików, których nie ma w logu, nie usunie: dokumentacja podaje jako przykład pliki po przerwanej transakcji. Wymaga też, żeby w okresie retencji logu udał się co najmniej jeden VACUUM. Dokumentacja Databricks podaje dla LITE dwie różne wersje minimalne (16.1 i 16.4 LTS), więc sprawdź swoją.`),
         warn(
           'Retencja krótsza niż 7 dni',
           `Polecenie <code>${tt.lines[4].code}</code> wymaga wyłączenia zabezpieczenia. Ryzyko jest konkretne: VACUUM skasuje pliki, których potrzebuje długo działający odczyt, albo niezatwierdzone jeszcze pliki trwającego zapisu.`,
-          `VACUUM usuwa też z katalogu tabeli pliki, którymi Delta nie zarządza. Nie trzymaj tam własnych plików.`
+          `VACUUM w trybie FULL usuwa też z katalogu tabeli pliki, którymi Delta nie zarządza. Pomija tylko katalogi o nazwach zaczynających się od <code>_</code> albo kropki. Nie trzymaj więc w katalogu tabeli własnych plików. Dla checkpointów streamingu dokumentacja radzi nazwę w rodzaju <code>_checkpoints</code>.`
         ),
         known(
           'W Snowflake',
@@ -485,12 +504,21 @@ export const databricksPlatformDeltaLake: KbChapter = {
           lesson.cdf.rows.map(r => [r.slice(0, 4).join(', '), `<code>${r[4]}</code>`, r[5]]),
           'Ilustracja: tak wyglądałby wynik, gdyby CDF był włączony przed commitem 2. Kolumna _commit_timestamp pominięta.'
         ),
-        p(`Każda zmiana ma typ: <code>insert</code>, <code>delete</code> albo para <code>update_preimage</code> i <code>update_postimage</code>, czyli wiersz przed zmianą i po niej. Odbiorca czyta zmiany od ostatnio przetworzonej wersji i zwykle robi z nich MERGE do swojej tabeli. Stan sprzed zmiany przydaje się do korekty agregatów: odejmujesz starą wartość i dodajesz nową.`),
+        p(`Każda zmiana ma typ: <code>insert</code>, <code>delete</code> albo para <code>update_preimage</code> i <code>update_postimage</code>, czyli wiersz przed zmianą i po niej. Odbiorca czyta zmiany od ostatnio przetworzonej wersji i zwykle robi z nich MERGE do swojej tabeli.`),
+        h3('Jak odbiorca stosuje zmiany'),
+        steps(
+          `<b>Wybierz wiersze.</b> Do odtworzenia stanu wystarczą <code>insert</code>, <code>update_postimage</code> i <code>delete</code>. Wiersz <code>update_preimage</code> pomijasz. Przydaje się do korekty agregatów: odejmujesz starą wartość i dodajesz nową.`,
+          `<b>Zostaw jedną zmianę na klucz.</b> Jeśli w zakresie ten sam klucz zmienił się kilka razy, liczy się zmiana z najwyższym <code>_commit_version</code>. Gdyby to samo zamówienie zostało zmienione w commicie ${cdfFrom} i usunięte w commicie ${cdfTo}, w celu ma zostać usunięte, a nie zaktualizowane.`,
+          `<b>Zastosuj.</b> <code>insert</code> i <code>update_postimage</code> wstawiają albo nadpisują wiersz o tym kluczu, <code>delete</code> go usuwa. To MERGE po kluczu.`,
+          `<b>Dopiero teraz zapisz postęp.</b> Zakres jest obustronnie domknięty: po przetworzeniu wersji od ${cdfFrom} do ${cdfTo} następny odczyt zaczyna się od wersji ${cdfTo + 1}. Start od ${cdfTo} zastosowałby commit ${cdfTo} drugi raz.`
+        ),
+        p(`Kolejność dwóch ostatnich kroków ma znaczenie. Jeśli job padnie po zapisie do celu, a przed zapisaniem numeru, następne uruchomienie przetworzy ten sam zakres jeszcze raz. Dlatego zapis do celu musi znosić powtórkę, tak jak MERGE opisany wcześniej. Odwrotna kolejność jest gorsza: numer zapisany przed udanym zapisem gubi zmiany.`),
+        p(`Te cztery kroki to rozumowanie projektowe. Dokumentacja CDF podaje typy zmian i domknięty zakres, a po gotowy mechanizm stosowania zmian odsyła do AUTO CDC w pipeline'ach.`),
         h3('Włączanie, odczyt i ograniczenia'),
         list(
           `Klasycznie CDF włącza się właściwością tabeli <code>delta.enableChangeDataFeed = true</code>. Rejestruje zmiany dopiero od tego momentu, więc historii wstecz nie ma. Zakres wersji w <code>table_changes</code> jest obustronnie domknięty.`,
           `Z DataFrame: opcja <code>readChangeFeed</code> z <code>startingVersion</code>, w batchu albo jako stream. W streamie postęp pamięta checkpoint zapytania.`,
-          `Pliki zmian podlegają retencji tabeli, więc VACUUM je usuwa. Odbiorca, który nie czytał zmian dłużej niż retencja, musi przeładować całość.`,
+          `Pliki zmian podlegają retencji tabeli, więc VACUUM je usuwa. Dokumentacja mówi wprost, że CDF nie jest trwałym zapisem wszystkich zmian. Odbiorca, który nie czytał zmian dłużej niż retencja, ma dwa wyjścia: przeładować całość albo sięgnąć do własnego archiwum zmian, jeśli wcześniej zapisywał je przyrostowo do osobnej tabeli.`,
           `Dokumentacja Databricks zaleca dziś migrację do <b>automatic change data feed</b>, liczonego przy odczycie i bez ustawień na tabeli. Wymaga Databricks Runtime 19 lub nowszego oraz między innymi tabeli z row tracking. Starszego i nowego CDF nie da się używać razem na jednej tabeli.`
         ),
         warn('CDF to nie CDC ze źródła', `CDC (change data capture) przenosi zmiany z bazy operacyjnej do lakehouse. CDF opisuje zmiany w samej tabeli Delta, już po załadowaniu.`),
@@ -772,7 +800,7 @@ export const databricksPlatformDeltaLake: KbChapter = {
   keyPoints: [
     `Parquet to format jednego pliku. Tabelę robi z plików dopiero lista w logu Delta. Plik, którego nie ma na liście, dla czytelnika nie istnieje.`,
     `Commit to jeden plik JSON w <code>_delta_log</code> z akcjami <code>add</code> i <code>remove</code>. Numer commitu to wersja tabeli. Plik commitu jest albo go nie ma, stąd zapis „wszystko albo nic”.`,
-    `Plików Parquet się nie zmienia. UPDATE, DELETE i MERGE zapisują nowe pliki i oznaczają stare jako usunięte. Z deletion vectors zapisują znacznik obok pliku.`,
+    `Plików Parquet się nie zmienia. UPDATE, DELETE i MERGE zapisują nowe pliki i oznaczają stare jako usunięte. Z deletion vectors stary plik zostaje, wektor wskazuje wiersze, które już nie obowiązują, a nowe wersje wierszy trafiają do nowych plików.`,
     `Akcja <code>remove</code> nie kasuje pliku z dysku. Stare pliki są potrzebne wcześniejszym wersjom i znikają dopiero po VACUUM.`,
     `Równoległe zapisy porządkuje optimistic concurrency: konflikt sprawdza się przy commicie. Przegrany dostaje błąd, a nie uszkodzoną tabelę. Dopisania, które nie czytają tabeli, zwykle sobie nie przeszkadzają.`,
     `MERGE kończy się jednym commitem i wymaga jednoznacznego źródła. Paczkę deduplikuje się do jednego wiersza na klucz, klucz w <code>ON</code> ma być stały, a warunek na kolejność chroni przed nadpisaniem nowszych danych starszymi.`,
@@ -801,7 +829,7 @@ export const databricksPlatformDeltaLake: KbChapter = {
     { term: 'Control plane', def: 'Usługi, którymi Databricks zarządza na własnym koncie: interfejs, API, harmonogram jobów, Unity Catalog. Nie liczy zapytań na tabelach.' },
     { term: 'Czytelnik', def: 'Zapytanie albo program, który czyta tabelę.' },
     { term: 'Data skipping', def: 'Pomijanie całych plików na podstawie statystyk z logu, bez otwierania ich: najmniejszej i największej wartości kolumn.' },
-    { term: 'Deletion vectors', def: 'Znaczniki zapisane obok pliku danych, które mówią, że wiersz nie obowiązuje. Zmiana wiersza nie wymaga wtedy przepisania całego pliku.' },
+    { term: 'Deletion vectors', def: 'Zapis obok pliku danych, który wskazuje wiersze już nieobowiązujące. Zmiana wiersza nie wymaga wtedy przepisania całego pliku: nowa wersja trafia do nowego pliku.' },
     { term: 'Direct Lake', def: 'Tryb semantic modelu w Fabric, który ładuje dane do pamięci prosto z tabel Delta w OneLake.' },
     { term: 'Expectation', def: 'Reguła jakości w definicji tabeli pipeline\'u. Wiersz, który ją łamie, może zostać policzony, odrzucony albo zatrzymać aktualizację.' },
     { term: 'Governance', def: 'Nadzór nad danymi: kto ma do nich dostęp i co się z nimi dzieje.' },
@@ -819,7 +847,7 @@ export const databricksPlatformDeltaLake: KbChapter = {
     { term: 'Metastore', def: 'Rejestr obiektów i uprawnień Unity Catalog na poziomie konta. Może być podpięty do wielu workspace\'ów w tym samym regionie.' },
     { term: 'Object storage', def: 'Chmurowy magazyn plików, na przykład S3 albo ADLS. Sam z siebie nie ma transakcji ani pojęcia tabeli.' },
     { term: 'OneLake', def: 'Jeden data lake na tenant Fabric, zbudowany na ADLS Gen2. Tabele w formacie Delta Parquet albo Iceberg.' },
-    { term: 'Optimistic concurrency control', def: 'Sposób obsługi równoległych zapisów bez blokad. Każdy pisze swoje pliki, a konflikt sprawdza się dopiero przy commicie.' },
+    { term: 'Optimistic concurrency control', def: 'Sposób obsługi równoległych zapisów, w którym piszący nie blokują się nawzajem na czas pracy. Każdy pisze swoje pliki, a konflikt sprawdza się dopiero przy commicie.' },
     { term: 'OPTIMIZE', def: 'Polecenie, które przepisuje małe pliki w mniejszą liczbę większych i układa dane według kluczy klastrowania. Nie zwalnia miejsca.' },
     { term: 'Partycjonowanie tabeli', def: 'Podział plików tabeli na katalogi według wartości kolumny. To nie to samo co partycja Sparka.' },
     { term: 'Photon', def: 'Wektorowy silnik zapytań wbudowany w Databricks, zgodny z API Sparka.' },
@@ -846,10 +874,10 @@ export const databricksPlatformDeltaLake: KbChapter = {
   ],
   misconceptions: [
     { myth: 'Delta to format pliku.', fact: 'Formatem pliku jest Parquet. Delta to protokół nad plikami: log transakcyjny, który mówi, które pliki tworzą tabelę w danej wersji.' },
-    { myth: 'UPDATE zmienia wiersz w pliku.', fact: 'Pliki Parquet są niezmienne. UPDATE zapisuje nowe pliki i oznacza stare jako usunięte albo, z deletion vectors, zapisuje znacznik obok pliku.' },
-    { myth: 'Delta blokuje tabelę na czas zapisu.', fact: 'Blokad nie ma. Każdy piszący zapisuje swoje pliki, a konflikt wykrywa sprawdzenie przy commicie.' },
+    { myth: 'UPDATE zmienia wiersz w pliku.', fact: 'Pliki Parquet są niezmienne. UPDATE zapisuje nowe pliki i oznacza stare jako usunięte. Z deletion vectors unieważnia stary wiersz wektorem, a nową wersję zapisuje do nowego pliku.' },
+    { myth: 'Delta blokuje tabelę na czas zapisu.', fact: 'Piszący nie blokują się nawzajem na czas pracy. Każdy zapisuje swoje pliki, a konflikt wykrywa sprawdzenie przy commicie. Atomowość samego commitu zapewnia magazyn albo dodatkowa usługa.' },
     { myth: 'Dwa joby nie mogą pisać do jednej tabeli naraz.', fact: 'Mogą i często kończą się bez konfliktu. Konflikt powstaje, gdy drugi piszący oparł się na plikach, wierszach albo metadanych, które pierwszy właśnie zmienił.' },
-    { myth: 'Row-level concurrency działa na każdej tabeli.', fact: 'Wymaga Databricks Runtime 14.3 LTS lub nowszego, deletion vectors i tabeli bez partycjonowania. Zmiana tego samego wiersza nadal jest konfliktem.' },
+    { myth: 'Row-level concurrency działa na każdej tabeli.', fact: 'Wymaga Databricks Runtime 14.3 LTS lub nowszego, deletion vectors i tabeli bez partycjonowania. Zmiana tego samego wiersza nadal może skończyć się konfliktem.' },
     { myth: 'MERGE sam poradzi sobie z duplikatami w paczce.', fact: 'Dwa wiersze źródła, które zmieniają ten sam wiersz celu, kończą się błędem. Dwa wiersze z tym samym nowym kluczem dają cichy duplikat. Paczkę trzeba zdeduplikować wcześniej.' },
     { myth: 'Schema evolution obsłuży każdą zmianę schematu.', fact: 'Automatycznie dodaje tylko nowe kolumny. Poszerzenie typu wymaga type widening, a zmiana nazwy i usunięcie kolumny wymagają column mapping.' },
     { myth: 'OPTIMIZE zwalnia miejsce.', fact: 'OPTIMIZE dopisuje nowe, większe pliki, a stare zostawia. Miejsce zwalnia dopiero VACUUM, po okresie retencji.' },
@@ -868,7 +896,7 @@ export const databricksPlatformDeltaLake: KbChapter = {
     { myth: 'Otwarty format oznacza, że każdy silnik przeczyta każdą tabelę.', fact: 'Silnik musi obsługiwać funkcje i wersję protokołu tabeli, katalog musi ją wystawiać, a czytający musi mieć uprawnienia.' },
     { myth: 'Snowflake jest zamknięty, a Databricks jest tylko dla Sparka.', fact: 'Snowflake dokumentuje tabele Apache Iceberg w magazynie klienta. Databricks ma SQL warehouses do zwykłej pracy w SQL i dbt.' }
   ],
-  sourcesNote: 'Fakty pochodzą z protokołu Delta i oficjalnej dokumentacji Databricks, Apache Spark, Microsoft i Snowflake. Są spisane w docs/verified-facts.md, w sekcji „Lekcja 08”, a wpisy o predictive optimization, Z-orderingu, ograniczeniach serverless i strumieniach Snowflake we wcześniejszych sekcjach tego pliku. Strony Databricks były czytane w wersji dla AWS. Dokumentacja Apache Spark dotyczy wersji 4.3.0. Pozostałe strony nie mają numeru wersji, więc obowiązuje data sprawdzenia. Temat nie ma labu: żadna liczba w rozdziale nie jest pomiarem.',
+  sourcesNote: 'Fakty pochodzą z protokołu Delta i oficjalnej dokumentacji Databricks, Apache Spark, Microsoft i Snowflake. Są spisane w docs/verified-facts.md, w sekcji „Lekcja 08” i w tabeli poprawek w sekcji o tym rozdziale, a wpisy o predictive optimization, Z-orderingu, ograniczeniach serverless i strumieniach Snowflake we wcześniejszych sekcjach tego pliku. Strony Databricks były czytane w wersji dla AWS. Dokumentacja Apache Spark dotyczy wersji 4.3.0. Pozostałe strony nie mają numeru wersji, więc obowiązuje data sprawdzenia. Temat nie ma labu: żadna liczba w rozdziale nie jest pomiarem.',
   sources: [
     { label: 'Delta Lake: PROTOCOL.md', url: 'https://github.com/delta-io/delta/blob/master/PROTOCOL.md' },
     { label: 'Delta Lake: Table properties', url: 'https://docs.delta.io/latest/table-properties.html' },
@@ -882,6 +910,8 @@ export const databricksPlatformDeltaLake: KbChapter = {
     { label: 'Databricks: Upsert using merge', url: 'https://docs.databricks.com/aws/en/delta/merge' },
     { label: 'Databricks: MERGE INTO', url: 'https://docs.databricks.com/aws/en/sql/language-manual/delta-merge-into' },
     { label: 'Databricks: Deletion vectors', url: 'https://docs.databricks.com/aws/en/tables/features/deletion-vectors' },
+    { label: 'Delta Lake: Storage configuration', url: 'https://docs.delta.io/latest/delta-storage.html' },
+    { label: 'Databricks: Unity Catalog volumes', url: 'https://docs.databricks.com/aws/en/volumes/' },
     { label: 'Databricks: Schema enforcement', url: 'https://docs.databricks.com/aws/en/tables/schema-enforcement' },
     { label: 'Databricks: Update table schema', url: 'https://docs.databricks.com/aws/en/tables/update-schema' },
     { label: 'Databricks: Type widening', url: 'https://docs.databricks.com/aws/en/tables/features/type-widening' },
