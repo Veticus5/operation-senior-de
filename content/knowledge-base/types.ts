@@ -49,7 +49,7 @@ export type KbBlock =
   | { type: 'h3'; text: string }
   | { type: 'list'; items: string[]; ordered?: boolean }
   /** `plan` to wydruk narzędzia skopiowany ze źródła: długich linii nie skracamy, zawijają się. */
-  | { type: 'code'; lang: 'sql' | 'yaml' | 'plan'; title?: string; code: string }
+  | { type: 'code'; lang: 'sql' | 'yaml' | 'python' | 'plan'; title?: string; code: string }
   | { type: 'table'; columns: string[]; rows: string[][]; caption?: string }
   | { type: 'tables'; tables: KbMiniTable[]; caption: string }
   | { type: 'figure'; figure: KbFigure; caption: string }

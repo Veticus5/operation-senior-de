@@ -7,6 +7,7 @@ import { parseRich, termIds } from '../lib/richText';
 import * as modeling from '@content/data-modeling/dimensional-modeling/lesson';
 import * as snow from '@content/snowflake/architecture/lesson';
 import * as delta from '@content/databricks/platform-delta-lake/lesson';
+import * as fundamentals from '@content/spark/fundamentals/lesson';
 import { canRead, mergeRows, snapshot, vacuumed, versionStatus, written } from '../academy/databricks-delta-lake/engine';
 import { credits, inherited, mustScan } from '../academy/snowflake-architecture/Visuals';
 import { countryReport, fanoutResult, fanoutRows, matchVersions, mrrByMonth, refundRates, rlsView, semanticCount, threeNumbers, totalRevenue } from '../academy/data-modeling/model';
@@ -29,7 +30,7 @@ describe('Knowledge Base: rejestr rozdziałów', () => {
     for (const id of ids) expect(id).toMatch(SLUG);
   });
   it('nie zmienił identyfikatorów, bo są częścią adresów i nazw plików PDF', () => {
-    expect(chapters.map(c => c.id)).toEqual(['database-architecture', 'advanced-data-modeling', 'snowflake-architecture-performance', 'databricks-platform-delta-lake']);
+    expect(chapters.map(c => c.id)).toEqual(['database-architecture', 'advanced-data-modeling', 'snowflake-architecture-performance', 'databricks-platform-delta-lake', 'spark-fundamentals']);
     expect(chapterById('database-architecture')!.sections.map(s => s.id)).toEqual([
       'oltp-olap', 'wiersze-kolumny', 'projekt-logiczny-fizyczny', 'normalizacja', 'denormalizacja', 'klucze', 'indeksy',
       'pruning', 'plan-wykonania', 'transakcje', 'warehouse-lake-lakehouse', 'etl-elt', 'storage-compute', 'dobor-architektury'
@@ -47,6 +48,10 @@ describe('Knowledge Base: rejestr rozdziałów', () => {
       'katalog-plikow', 'log-transakcyjny', 'rownolegle-zapisy', 'merge', 'schemat', 'time-travel-vacuum', 'male-pliki-optimize',
       'data-skipping-clustering', 'change-data-feed', 'platforma', 'control-compute-storage', 'compute', 'unity-catalog', 'lakeflow',
       'bundles-cicd', 'microsoft', 'wybor-platformy'
+    ]);
+    expect(chapterById('spark-fundamentals')!.sections.map(s => s.id)).toEqual([
+      'jedna-maszyna', 'silnik-rozproszony', 'driver-executory', 'rownoleglosc', 'awarie', 'pamiec-drivera', 'dataframe', 'spark-pyspark-databricks',
+      'wybor-narzedzia'
     ]);
   });
 });
@@ -89,7 +94,7 @@ describe.each(chapters)('Knowledge Base: rozdział $id', chapter => {
       }
     }
   });
-  it(`kod SQL i YAML mieści się w ${CODE_WIDTH} znakach na linię`, () => {
+  it(`kod SQL, YAML i Python mieści się w ${CODE_WIDTH} znakach na linię`, () => {
     for (const block of chapter.sections.flatMap(s => s.blocks)) {
       if (block.type !== 'code' || block.lang === 'plan') continue;
       for (const line of block.code.split('\n')) expect(line.length, line).toBeLessThanOrEqual(CODE_WIDTH);
@@ -732,6 +737,168 @@ describe('Knowledge Base: liczby w tekście rozdziału Databricks Platform & Del
       else if (v && typeof v === 'object') Object.values(v).forEach(walk);
     };
     walk({ ...delta });
+    const lessonWords = strings.join(' ').replace(/<[^>]+>/g, ' ').split(/\s+/).filter(Boolean).length;
+    expect(main).toBeLessThan(lessonWords);
+  });
+});
+
+describe('Knowledge Base: liczby w tekście rozdziału Apache Spark Fundamentals wynikają z danych lekcji', () => {
+  const id = 'spark-fundamentals';
+  const chapter = chapterById(id)!;
+  const section = (sectionId: string) => chapter.sections.find(s => s.id === sectionId)!.blocks;
+  const text = (sectionId: string) => section(sectionId).flatMap(b => (b.type === 'p' ? [b.html] : b.type === 'list' ? b.items : b.type === 'callout' ? b.html : [])).join(' ');
+  const tableBy = (sectionId: string, column: string) => {
+    const found = section(sectionId).find(b => b.type === 'table' && b.columns.includes(column));
+    if (found?.type !== 'table') throw new Error(`brak tabeli z kolumną ${column}`);
+    return found;
+  };
+  const code = (sectionId: string, lang: string) => section(sectionId).flatMap(b => (b.type === 'code' && b.lang === lang ? [b.code] : []));
+  const figureOf = <K extends KbFigure['kind']>(sectionId: string, kind: K) => {
+    const found = section(sectionId).flatMap(b => (b.type === 'figure' ? [b.figure] : [])).find(f => f.kind === kind);
+    if (!found) throw new Error(`brak ilustracji ${kind} w części ${sectionId}`);
+    return found as Extract<KbFigure, { kind: K }>;
+  };
+  const { fit, cluster, stack, choose } = fundamentals;
+
+  it('zbiór kontra pamięć: 32, 320 i 3200 kawałków, a największy zbiór jest ponad 6 razy większy od pamięci', () => {
+    const t = tableBy('jedna-maszyna', 'Zbiór');
+    expect(t.columns).toEqual(['Zbiór', `W całości, pamięć ${fit.ramGb} GB`, `Kawałki po ${fit.chunkMb} MB`]);
+    expect(t.rows.map(r => r[0])).toEqual(fit.sizes.map(gb => `${gb} GB`));
+    expect(t.rows.map(r => Number(r[2]))).toEqual(fit.sizes.map(gb => (gb * 1024) / fit.chunkMb));
+    expect(t.rows.map(r => r[2])).toEqual(['32', '320', '3200']);
+    // Werdykt dla całości w pamięci idzie za stanem z lekcji: mieści się, ryzyko, nie mieści się.
+    expect(fit.verdicts.map(v => v.state)).toEqual(['ok', 'risk', 'no']);
+    expect(t.rows.map(r => r[1])).toEqual(['mieści się z dużym zapasem', 'mieści się tylko na papierze', 'nie mieści się']);
+    expect([fit.ramGb, fit.chunkMb]).toEqual([64, 128]);
+    expect(fit.sizes[2] / fit.ramGb).toBeGreaterThan(6);
+    expect(text('jedna-maszyna')).toContain('ponad 6 razy większy');
+    expect(t.caption).toMatch(/^Ilustracja, nie pomiar/);
+    // 128 MB to wartość domyślna z dokumentacji, spisana w verified-facts.
+    expect(facts).toContain('`spark.sql.files.maxPartitionBytes` domyślnie 134217728 (128 MB)');
+  });
+  it('równoległość: cztery warianty z tabeli wynikają z liczby partycji i rdzeni', () => {
+    const t = tableBy('rownoleglosc', 'Naraz');
+    const rows = t.rows.map(r => r.map(Number));
+    expect(rows.map(r => [r[0], r[2]])).toEqual([[2, 8], [4, 8], [4, 2], [1, 16]]);
+    for (const [executors, slots, tasks, busy, rounds, idle] of rows) {
+      expect(cluster.executors).toContain(executors);
+      expect(cluster.partitions).toContain(tasks);
+      expect(slots).toBe(executors * cluster.coresPerExecutor);
+      expect(busy).toBe(Math.min(tasks, slots));
+      expect(rounds).toBe(Math.ceil(tasks / slots));
+      expect(idle).toBe(slots - busy);
+    }
+    expect(rows.map(r => r.slice(3))).toEqual([[4, 2, 0], [8, 1, 0], [2, 1, 6], [2, 8, 0]]);
+    const prose = text('rownoleglosc');
+    for (const phrase of ['8 tasków i 4 rdzenie, więc naraz liczą się 4', 'każdy z 8 tasków ma własny rdzeń', '6 rdzeni stoi', 'jeden executor liczy 16 tasków po 2 naraz, w 8 turach', '4 taski naraz i 28 rdzeni bez pracy', `każdy executor ma ${cluster.coresPerExecutor} rdzenie`]) {
+      expect(prose).toContain(phrase);
+    }
+    // Przykład w większej skali to pierwsze pytanie quizu z lekcji: 8 executorów po 4 rdzenie, 4 partycje.
+    expect(fundamentals.quiz[0].q).toContain('8 executorów po 4 rdzenie. DataFrame ma 4 partycje');
+    expect(fundamentals.quiz[0].options[fundamentals.quiz[0].correct]).toBe('4');
+    expect(8 * 4 - 4).toBe(28);
+    expect(t.caption).toMatch(/^Ilustracja, nie pomiar/);
+  });
+  it('oba wyniki z labu mają zakres: 12 partycji na local[3] to 12 tasków, naraz najwyżej 3', () => {
+    const prose = text('rownoleglosc');
+    expect(prose).toContain('w lokalnym teście z labu <code>labs/interview_bank/spark_checks.py</code>: 12 partycji przy <code>local[3]</code> dało 12 tasków, z których jednocześnie działały najwyżej 3');
+    expect(prose).toContain('Zakres: PySpark 4.0.1 i 4.3.0, ustawienia domyślne, jedna maszyna');
+    expect(facts).toContain('| 12 partycji na `local[3]` | 12 tasków, jednocześnie najwyżej 3 |');
+    // Drugi wynik lokalny stoi w błędnych przekonaniach, też z zakresem.
+    const driver = chapter.misconceptions.find(m => m.myth.startsWith('Driver nigdy'))!;
+    expect(driver.fact).toContain('W lokalnym teście (PySpark 4.0.1 i 4.3.0, <code>local[3]</code>)');
+    expect(facts).toContain('0 jobów, plan `LocalTableScan` (policzone przez driver)');
+    expect(JSON.stringify(chapter)).not.toMatch(/zmierzy/i);
+  });
+  it('wartości domyślne i daty w tekście są w docs/verified-facts.md', () => {
+    expect(text('awarie')).toContain('<code>spark.task.maxFailures</code>, domyślnie 4');
+    expect(facts).toContain('`spark.task.maxFailures` domyślnie 4');
+    expect(text('pamiec-drivera')).toContain('<code>spark.driver.maxResultSize</code>, domyślnie 1 GB');
+    expect(facts).toContain('`spark.driver.maxResultSize` domyślnie 1g');
+    expect(text('rownoleglosc')).toContain('2–4 partycje na każdy rdzeń');
+    expect(facts).toContain('2-4 partitions for each CPU');
+    expect(text('rownoleglosc')).toContain('wartość domyślna <code>spark.task.cpus</code>');
+    expect(facts).toContain('`spark.task.cpus` domyślnie 1');
+    expect(text('driver-executory')).toContain('domyślnie wyłączona');
+    expect(facts).toContain('Dynamiczna alokacja: „disabled by default"');
+    for (const year of ['2009', '2010', '2013']) expect(text('silnik-rozproszony')).toContain(year);
+    expect(facts).toContain('Spark zaczął się w 2009 w UC Berkeley AMPLab, otwarty na początku 2010, w Apache Software Foundation od 2013');
+    expect(chapter.lead.join(' ')).toContain('Apache Spark 4.3.0');
+  });
+  it('klaster na ilustracji: 2 executory po 2 rdzenie liczą 4 partycje naraz, a driver dostaje statusy', () => {
+    const [start, end] = figureOf('driver-executory', 'clusters').panels;
+    expect(start.nodes.map(n => n.name)).toEqual(['Driver', 'Executor 1', 'Executor 2']);
+    expect(end.nodes.map(n => n.name)).toEqual(start.nodes.map(n => n.name));
+    const executors = start.nodes.length - 1;
+    expect(cluster.executors).toContain(executors);
+    expect(executors * cluster.coresPerExecutor).toBe(4);
+    expect(start.nodes[0].note).toContain('4 taski');
+    expect(start.shared).toContain('4 partycjach');
+    expect(end.nodes[0].note).toBe('dostał statusy tasków, nie wiersze');
+  });
+  it('wynik: tylko droga przez collect() obciąża driver', () => {
+    const [stored, collected] = figureOf('pamiec-drivera', 'lanes').lanes;
+    expect(stored.steps.length).toBe(3);
+    expect(collected.steps.length).toBe(3);
+    expect(stored.steps.some(s => s.hot)).toBe(false);
+    expect(collected.steps.map(s => s.hot)).toEqual([false, true, true]);
+    expect(collected.label).toContain('collect()');
+  });
+  it('kod PySpark to kod z lekcji, tylko inaczej połamany, a SQL składa się z jego odpowiedników', () => {
+    const squash = (s: string) => s.replace(/\s+/g, '');
+    expect(code('dataframe', 'python').map(squash)).toEqual([squash(fundamentals.dataframe.lines.map(l => l.code).join(''))]);
+    const query = code('dataframe', 'sql')[0].replace(/\s+/g, ' ');
+    for (const label of fundamentals.dataframe.lines.flatMap(l => l.label.split('…'))) expect(query, label).toContain(label.trim());
+    const explained = section('dataframe').find(b => b.type === 'list' && b.ordered);
+    if (explained?.type !== 'list') throw new Error('brak listy objaśnień kodu');
+    expect(explained.items.length).toBe(fundamentals.dataframe.lines.length);
+  });
+  it('trzy warstwy: dwie górne są wspólne, dolna to miejsce uruchomienia z lekcji', () => {
+    const columns = figureOf('spark-pyspark-databricks', 'stacks').columns;
+    expect(columns.map(c => c.label)).toEqual(stack.places.map(x => x.label));
+    expect(columns.map(c => c.label)).toEqual(['Laptop', 'Własny klaster', 'Databricks']);
+    for (const [i, column] of columns.entries()) {
+      expect(column.layers.map(l => l.name)).toEqual([stack.api.role, stack.engine.role, stack.placeRole]);
+      expect(column.layers.map(l => l.text)).toEqual(['PySpark', 'Apache Spark', stack.places[i].name]);
+    }
+    expect(text('spark-pyspark-databricks')).toContain('<code>local[4]</code> to cztery wątki robocze i zero osobnych procesów executorów');
+    const local = fundamentals.quiz.find(q => q.q.includes('local[4]'))!;
+    expect(local.options[local.correct]).toBe('0');
+  });
+  it('wybór narzędzia: trzy sytuacje i punkty wyjścia są takie jak w lekcji', () => {
+    const blocks = section('wybor-narzedzia');
+    const picks = blocks.flatMap(b => (b.type === 'p' ? [b.html.match(/^<b>Punkt wyjścia: (.+?)\.<\/b>/)?.[1]] : [])).filter(Boolean);
+    expect(picks).toEqual(choose.cases.map(c => choose.options[c.correct]));
+    expect(picks).toEqual(['pandas', 'Hurtownia', 'Spark']);
+    const paragraphs = blocks.flatMap(b => (b.type === 'p' ? [b.html] : []));
+    for (const c of choose.cases) {
+      expect(paragraphs).toContain(c.setup);
+      expect(paragraphs).toContain(`<b>Zastrzeżenie.</b> ${c.scope}`);
+      // Uzasadnienie z lekcji zaczyna się od nazwy narzędzia. Rozdział podaje ją w wyróżnieniu, więc nie powtarza jej w zdaniu.
+      expect(c.why.startsWith(`${choose.options[c.correct]}. `)).toBe(true);
+    }
+    expect(blocks.filter(b => b.type === 'h3').length).toBe(choose.cases.length + 1);
+  });
+  it('nie mówi o sobie „lekcja” i nie używa haseł z dymkami, których PDF nie pokaże', () => {
+    expect(JSON.stringify(chapter.sections)).not.toMatch(/lekcj/i);
+    expect(JSON.stringify(chapter)).not.toContain('<term');
+  });
+  it('nie używa strzałek, których nie ma w czcionkach osadzanych w PDF', () => {
+    expect(JSON.stringify(chapter)).not.toMatch(/[→←↔⇒]/);
+  });
+  it('błędne przekonania nie powtarzają dosłownie tytułów ramek z treści', () => {
+    const titles = chapter.sections.flatMap(s => s.blocks).flatMap(b => (b.type === 'callout' ? [b.title] : []));
+    for (const m of chapter.misconceptions) for (const title of titles) expect(m.myth.includes(title) || title.includes(m.myth), m.myth).toBe(false);
+  });
+  it('treść główna rozdziału jest krótsza od lekcji', () => {
+    const main = wordCount({ ...chapter, keyPoints: [], glossary: [], misconceptions: [] });
+    const strings: string[] = [];
+    const walk = (v: unknown): void => {
+      if (typeof v === 'string') strings.push(v);
+      else if (Array.isArray(v)) v.forEach(walk);
+      else if (v && typeof v === 'object') Object.values(v).forEach(walk);
+    };
+    walk({ ...fundamentals });
     const lessonWords = strings.join(' ').replace(/<[^>]+>/g, ' ').split(/\s+/).filter(Boolean).length;
     expect(main).toBeLessThan(lessonWords);
   });
