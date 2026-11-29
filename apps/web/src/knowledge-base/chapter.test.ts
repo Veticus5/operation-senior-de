@@ -15,6 +15,8 @@ import { credits, inherited, mustScan } from '../academy/snowflake-architecture/
 import { countryReport, fanoutResult, fanoutRows, matchVersions, mrrByMonth, refundRates, rlsView, semanticCount, threeNumbers, totalRevenue } from '../academy/data-modeling/model';
 import { END, cellCounts, chapterRich, contentHash, outline, pdfPath, readingMinutes, scannedParts, wordCount } from './outline';
 import { renderPrintDocument } from './print';
+import * as lazyKb from '@content/knowledge-base/spark-lazy-evaluation/example';
+import lazyLabSource from '../../../../labs/lazy_evaluation/lazy_lab.py?raw';
 import manifest from './pdf-manifest.json';
 
 const pdfFiles = Object.keys(import.meta.glob('../../public/kb/*.pdf', { query: '?url' }));
@@ -1090,7 +1092,7 @@ describe('Knowledge Base: rozdział Apache Spark Fundamentals po przebudowie dyd
   // od podstaw, bez limitu długości (decyzja Macieja z 2026-11-29), a nie skrót lekcji 00.
 });
 
-describe('Knowledge Base: liczby w tekście rozdziału Transformations, Actions & Lazy Evaluation wynikają z lekcji i labów', () => {
+describe('Knowledge Base: rozdział Transformations, Actions & Lazy Evaluation po przebudowie dydaktycznej', () => {
   const id = 'spark-lazy-evaluation';
   const chapter = chapterById(id)!;
   const section = (sectionId: string) => chapter.sections.find(s => s.id === sectionId)!.blocks;
@@ -1111,32 +1113,88 @@ describe('Knowledge Base: liczby w tekście rozdziału Transformations, Actions 
   const printed = (output: string) => output.replace(/<[^>]+>/g, '');
   const [timing, planExperiment, recount, errors, jobs] = lazy.experiments;
   const ENV = 'PySpark 4.0.1 i 4.3.0, <code>local[3]</code>, ustawienia domyślne';
+  const whole = JSON.stringify(chapter);
+  const partOf = (sectionId: string) => chapter.sections.findIndex(s => s.id === sectionId) + 1;
 
-  it('pierwszy przykład: 80 kolumn, z których potrzebne są 3, a wyróżnione kroki to te, które niosą wszystkie', () => {
+  it('kolejność części jest taka jak w example.ts, a odsyłacze „część N” wskazują istniejące części', () => {
+    expect(chapter.sections.map(s => s.id)).toEqual([...lazyKb.ORDER]);
+    const refs = [...whole.matchAll(/częś(?:ć|ci|ciach) (\d+)(?:(?:–|, | i )(\d+))?/g)].flatMap(m => [m[1], m[2]].filter(Boolean).map(Number));
+    expect(refs.length).toBeGreaterThan(10);
+    for (const n of refs) expect(n >= 1 && n <= chapter.sections.length, `część ${n}`).toBe(true);
+    // Wstęp obiecuje trzy bloki: dlaczego Spark czeka, co zyskuje i czym się za to płaci.
+    const lead = chapter.lead.join(' ');
+    for (const range of [['linijka-po-linijce', 'przed-akcja'], ['plan-po-optymalizacji', 'predicate-pushdown'], ['druga-akcja', 'w-praktyce']]) {
+      expect(lead).toContain(`części ${partOf(range[0])}–${partOf(range[1])}`);
+    }
+    // Tabele z ostatniej części odsyłają do części, które naprawdę opisują dany mechanizm.
+    expect(tableBy('w-praktyce', 'Nawyk').rows.map(r => r[2])).toEqual(['3', '4', '5', '6, 7', '7', '8', '9']);
+    expect(tableBy('w-praktyce', 'Gdzie analogia się kończy').rows.map(r => r[3])).toEqual(['1, 2', '2', '2, 6', '4', '5', '7', '8', '9']);
+  });
+  it('tabela subs to dziewięć wierszy z labu, a wynik zapytania wynika z tych wierszy', () => {
+    // Każdy wiersz przykładu jest w kodzie labu, więc liczby z lokalnych testów opisują tę samą tabelę.
+    for (const r of lazyKb.subs) expect(lazyLabSource, String(r.id)).toContain(`(${r.id}, "${r.publisher}", "${r.status}", ${r.price})`);
+    expect(lazyKb.subs.length).toBe(9);
+    const mini = tableBy('linijka-po-linijce', 'subscription_id');
+    expect(mini.columns).toEqual(['subscription_id', 'publisher_id', 'status', 'price']);
+    expect(mini.rows).toEqual(lazyKb.subs.map(r => [String(r.id), r.publisher, r.status, r.price.toFixed(2)]));
+    // Wynik policzony tutaj niezależnie: aktywne subskrypcje pogrupowane po wydawcy.
+    const active = lazyKb.subs.filter(r => r.status === 'active');
+    const expected = ['A', 'B', 'C'].map(pub => {
+      const rows = active.filter(r => r.publisher === pub);
+      return [pub, String(rows.length), rows.reduce((n, r) => n + r.price, 0).toFixed(2)];
+    });
+    expect(expected).toEqual([['A', '2', '14.98'], ['B', '2', '14.98'], ['C', '2', '14.98']]);
+    const result = tableBy('linijka-po-linijce', 'mrr');
+    expect(result.rows).toEqual(expected);
+    expect(result.caption).toContain('6 subskrypcji jest aktywnych');
+    expect(text('transformacje-akcje')).toContain('nie trzyma 6 aktywnych subskrypcji');
+    // Wydruk show() ma te same trzy wiersze. Kolejność bez orderBy nie jest gwarantowana i tekst to mówi.
+    const shown = code('transformacje-akcje', 'plan')[0];
+    for (const [pub, n, mrr] of expected) expect(shown).toContain(`|           ${pub}|   ${n}|${mrr}|`);
+    expect(text('transformacje-akcje')).toContain('Bez <code>orderBy</code> Spark nie obiecuje żadnej kolejności wierszy');
+    expect(facts).toContain('`show()` wypisało trzy wiersze: B, C i A, każdy z 2 subskrypcjami i sumą 14.98');
+    // Zapytanie SQL i kod PySpark liczą to samo: filtr po statusie, grupowanie po wydawcy, liczba i suma.
+    expect(code('linijka-po-linijce', 'sql')[0]).toContain(`WHERE status = 'active'`);
+    expect(squash(code('linijka-po-linijce', 'python')[0])).toContain('count("*").alias("subs"),sum("price").alias("mrr")');
+  });
+  it('duża tabela: 80 kolumn, z których potrzebne są 3, a nazwy pojęć padają dopiero po intuicji', () => {
     const prose = text('linijka-po-linijce');
-    for (const phrase of ['2 mld wierszy, 80 kolumn', 'wyrzuciłby 78 kolumn', '3 kolumn z 80', 'pozostałych 77']) expect(prose).toContain(phrase);
-    expect([80 - 2, 80 - 3]).toEqual([78, 77]);
+    for (const phrase of ['2 mld wierszy i 80 kolumn', 'choć 77 z nich nikt nie użyje', '3 kolumn z 80', 'pozostałych 77']) expect(prose).toContain(phrase);
+    expect([lazyKb.big.columns, lazyKb.big.needed, lazyKb.big.columns - lazyKb.big.needed]).toEqual([80, 3, 77]);
     const [eager, lazily] = figureOf('linijka-po-linijce', 'lanes').lanes;
     expect(eager.steps.map(s => s.hot)).toEqual([true, true, false]);
     expect(lazily.steps.some(s => s.hot)).toBe(false);
     expect(lazily.steps[2].where).toBe('3 kolumny z 80');
-    expect(code('linijka-po-linijce', 'python')[0]).toContain('"publisher_id", "price"');
+    // Część 1 pokazuje problem i intuicję. Nazwy (transformacja, akcja, lazy evaluation) są dopiero w części 2.
+    expect(prose.indexOf('pandas odpowiedź jest oczywista')).toBeLessThan(prose.indexOf('kup mleko'));
+    expect(prose.indexOf('kup mleko')).toBeLessThan(prose.indexOf('Spark wybiera kartkę'));
+    expect(JSON.stringify(section('linijka-po-linijce'))).not.toMatch(/transformacj|lazy evaluation|<b>akcj/i);
+    const names = text('transformacje-akcje');
+    for (const term of ['<b>transformacja</b>', '<b>akcja</b>', '<b>lazy evaluation</b>']) expect(names).toContain(term);
   });
-  it('transformacje i akcje są z lekcji, cache nie należy do żadnej z grup, a pracę uruchamia dopiero show()', () => {
-    const [transformations, actions] = (section('transformacje-akcje').find(b => b.type === 'list') as Extract<KbBlock, { type: 'list' }>).items;
-    const names = (action: number) => lazy.tasks.pickActions.filter(([name, isAction]) => isAction === action && name !== 'cache').map(([name]) => `<code>${name}</code>`).join(', ');
-    expect(transformations).toBe(`<b>Transformacje:</b> ${names(0)}, a także <code>select</code>.`);
-    expect(actions).toBe(`<b>Akcje:</b> ${names(1)}.`);
-    expect(names(0)).toBe('<code>filter</code>, <code>withColumn</code>, <code>groupBy</code>, <code>orderBy</code>, <code>join</code>');
-    expect(names(1)).toBe('<code>show</code>, <code>collect</code>, <code>write.saveAsTable</code>, <code>count</code>, <code>toPandas</code>, <code>take</code>');
+  it('transformacje i akcje: każda operacja z zadania w Academy stoi w tabeli po właściwej stronie, a cache po żadnej', () => {
+    const rows = tableBy('transformacje-akcje', 'Rodzaj').rows;
+    expect(rows.map(r => plain(r[1]))).toEqual(['transformacje', 'akcje', 'akcje']);
+    const named = (action: number) => lazy.tasks.pickActions.filter(([name, isAction]) => isAction === action && name !== 'cache').map(([name]) => name);
+    expect(named(0)).toEqual(['filter', 'withColumn', 'groupBy', 'orderBy', 'join']);
+    expect(named(1)).toEqual(['show', 'collect', 'write.saveAsTable', 'count', 'toPandas', 'take']);
+    for (const name of named(0)) expect(rows[0][0], name).toContain(`<code>${name}</code>`);
+    for (const name of named(1)) expect(rows[1][0] + rows[2][0], name).toContain(`<code>${name}</code>`);
+    for (const name of named(1)) expect(rows[0][0], name).not.toContain(`<code>${name}</code>`);
+    expect(JSON.stringify(rows)).not.toContain('cache');
     expect(lazy.tasks.pickActions.find(([name]) => name === 'cache')![1]).toBe(0);
+    expect(text('transformacje-akcje')).toContain('<code>cache()</code> nie jest akcją');
     const click = lazy.tasks.clickLine;
     expect(click.correct).toBe(click.lines.length - 1);
     expect(click.lines[click.correct]).toContain('.show()');
-    expect(code('transformacje-akcje', 'python')).toEqual(['revenue.cache()\nrevenue.show()']);
+    expect(code('transformacje-akcje', 'python')[0]).toBe('per_pub.cache()\nper_pub.show()');
     // Czasy z wydruku labu: przecinek dziesiętny w tekście, kropka w wydruku.
     expect(timing.output).toContain('definicja: 0.24 s   show(): 1.32 s');
     expect(text('transformacje-akcje')).toContain('trwało 0,24 s, a jedno <code>show()</code> 1,32 s. Czasy zależą od maszyny');
+    // spark.sql: zapytania są leniwe, polecenia wykonują się od razu. Fakt z dokumentacji, spisany w verified-facts.
+    expect(text('transformacje-akcje')).toContain('według dokumentacji Apache Spark wykonują się od razu');
+    expect(facts).toContain('„SQL commands: spark.sql("insert …"), spark.sql("create …"), etc" mają „Eager execution"');
+    expect(facts).toContain('„If values is not provided, Spark will eagerly compute the distinct values in pivot_col');
   });
   it('joby przy definicji: siedem wierszy tabeli zgadza się z wynikami labów', () => {
     const t = tableBy('przed-akcja', 'Joby już przy definicji');
@@ -1157,19 +1215,30 @@ describe('Knowledge Base: liczby w tekście rozdziału Transformations, Actions 
       '| `groupBy.pivot("status")` bez listy wartości | 4 joby już przy definicji |',
       '| `groupBy.pivot("status", [wartości])` | 0 jobów przy definicji |'
     ]) expect(facts).toContain(row);
-    expect(text('przed-akcja')).toContain(`W lokalnym teście (${ENV})`);
+    const prose = text('przed-akcja');
+    expect(prose).toContain(`W lokalnym teście (${ENV})`);
     expect(timing.output).toContain('read.parquet uruchomił jobów: 1');
+    // Najpierw sytuacja (literówka, którą chcesz zobaczyć od razu), potem nazwa „schemat”, potem liczenie jobów.
+    expect(prose.indexOf('Kiedy chcesz się o tym dowiedzieć')).toBeLessThan(prose.indexOf('<b>schematu</b>'));
+    expect(prose.indexOf('<b>schematu</b>')).toBeLessThan(prose.indexOf('<b>job</b>'));
+    expect(prose).toContain('Zdanie „przed akcją Spark niczego nie czyta” jest więc za mocne');
   });
-  it('plany to wydruki explain() z lekcji, a ReadSchema ma 0, 1 i 3 kolumny', () => {
+  it('plany to wydruki explain() z Academy, a ReadSchema ma 0, 1 i 3 kolumny', () => {
     const [logical, scan] = planExperiment.explainers!;
     expect(code('plan-po-optymalizacji', 'plan')).toEqual([logical.lines.map(l => l.code).join('\n'), scan.lines.map(l => l.code).join('\n')]);
     expect(logical.order).toBe('bottom-up');
     expect(scan.order).toBe('top-down');
     expect(text('plan-po-optymalizacji')).toMatch(/Czytaj go od dołu.*Te trzy linie czytaj od góry/);
     // Kolejność objaśnień idzie od źródła do wyniku, czyli od ostatniej linii planu do pierwszej.
+    const fromSource = [...logical.lines].reverse().map(l => l.code.match(/[A-Z]\w+/)![0]);
     const explained = section('plan-po-optymalizacji').flatMap(b => (b.type === 'list' ? [b.items.map(i => i.match(/^<b>(\w+)<\/b>/)?.[1])] : []));
-    expect(explained[0]).toEqual([...logical.lines].reverse().map(l => l.code.match(/[A-Z]\w+/)![0]));
+    expect(explained[0]).toEqual(fromSource);
     expect(explained[1]).toEqual(scan.lines.map(l => l.code.match(/[A-Z]\w+/)![0]));
+    // Zestawienie „kod kontra plan” ma te same cztery węzły, a dwa z nich mają coś dopisanego przez optymalizator.
+    const versus = tableBy('plan-po-optymalizacji', 'Co jest w planie po optymalizacji').rows;
+    expect(versus.map(r => r[1].match(/^<b>(\w+)<\/b>/)![1])).toEqual(fromSource);
+    expect(versus.filter(r => r[1].includes('dopisany')).map(r => r[1].match(/^<b>(\w+)<\/b>/)![1])).toEqual(['Filter', 'Project']);
+    expect(logical.lines.find(l => l.code.includes('Filter'))!.code).toContain('isnotnull(status');
     const t = tableBy('plan-po-optymalizacji', 'Kolumny w ReadSchema');
     expect(t.rows.map(r => Number(r[1].split(':')[0]))).toEqual(lazy.tasks.columns.map(c => c[1]));
     expect(lazy.tasks.columns.map(c => c[1])).toEqual([0, 1, 3]);
@@ -1179,24 +1248,41 @@ describe('Knowledge Base: liczby w tekście rozdziału Transformations, Actions 
     expect(facts).toContain('| `count()` na surowym pliku: `ReadSchema` | puste (`struct<>`) |');
     expect(facts).toContain('| filter + `count()`: `ReadSchema` | tylko `status` |');
   });
-  it('row groups: 2 z 4 grup do rozważenia w danych ułożonych, 4 z 4 w rozsianych, dla każdego progu z lekcji', () => {
-    const f = figureOf('predicate-pushdown', 'partitions');
-    const groups = [lazy.pushdown.sorted, lazy.pushdown.scattered];
-    const value = (n: number) => Number(f.units[n - 1]);
-    // Zakresy na ilustracji to minima i maksima grup z lekcji.
-    expect(f.layouts.map(l => l.parts.map(([min, max]) => ({ min: value(min), max: value(max) })))).toEqual(groups);
-    expect(f.filter.label).toBe(`Filtr: amount > ${lazy.pushdown.defaultFilter}`);
-    const read = f.layouts.map(l => scannedParts(l.parts, f.filter.range).filter(Boolean).length);
-    expect(read).toEqual([2, 4]);
-    // Reguła ilustracji (zakres przecina filtr) daje to samo co reguła z tekstu (max > próg), dla każdego progu.
-    for (const limit of lazy.pushdown.filters) {
-      const range: [number, number] = [f.units.findIndex(u => Number(u) > limit) + 1, f.units.length];
-      f.layouts.forEach((l, i) => expect(scannedParts(l.parts, range), `${limit}`).toEqual(groups[i].map(g => g.max > limit)));
-    }
-    const kept = (limit: number) => lazy.pushdown.sorted.filter(g => g.max > limit).length;
-    expect(lazy.pushdown.filters.map(kept)).toEqual([4, 2, 1]);
+  it('column pruning na ilustracji: zapis wierszowy czyta 20 wartości, żeby użyć 15, a kolumnowy czyta 15', () => {
+    const f = figureOf('plan-po-optymalizacji', 'cells');
+    expect(f.columns).toEqual(['subscription_id', 'publisher_id', 'status', 'price']);
+    expect(f.rows).toEqual(lazyKb.subs.slice(0, 5).map(r => [String(r.id), r.publisher, r.status, r.price.toFixed(2)]));
+    // Potrzebne są dokładnie te kolumny, które wymienia ReadSchema w wydruku planu.
+    const scanLine = planExperiment.explainers![1].lines.find(l => l.code.startsWith('ReadSchema'))!.code;
+    expect(f.need.map(i => f.columns[i])).toEqual([...scanLine.matchAll(/(\w+):/g)].map(m => m[1]).filter(n => n !== 'ReadSchema'));
+    expect(cellCounts(f.rows.length, f.columns.length, f.need, 'row')).toEqual({ read: 20, needed: 15, total: 20 });
+    expect(cellCounts(f.rows.length, f.columns.length, f.need, 'column')).toEqual({ read: 15, needed: 15, total: 20 });
+    expect(f.panels.map(x => x.layout)).toEqual(['row', 'column']);
+    // Nazwa „column pruning” pada dopiero po zestawieniu kodu z planem.
+    const prose = text('plan-po-optymalizacji');
+    expect(prose.indexOf('skreśla to, co niepotrzebne')).toBeLessThan(prose.indexOf('<b>column pruning</b>'));
+  });
+  it('row groups: 2 z 4 grup do rozważenia w danych ułożonych, 4 z 4 w rozsianych, dla każdego progu', () => {
+    const f = figureOf('predicate-pushdown', 'stacks');
+    const groups = [lazyKb.rowGroups.sorted, lazyKb.rowGroups.scattered];
+    // Wartości ilustracji są te same co w Academy, żeby oba materiały pokazywały ten sam przykład.
+    expect(groups).toEqual([lazy.pushdown.sorted, lazy.pushdown.scattered]);
+    expect(lazyKb.rowGroups.threshold).toBe(lazy.pushdown.defaultFilter);
+    // Każda grupa ma na ilustracji swój zakres i decyzję wynikającą z reguły „max > próg”.
+    expect(f.columns.map(c => c.layers.map(l => l.text))).toEqual(groups.map(gs => gs.map(g => `${g.min}–${g.max}: ${g.max > 1000 ? 'do rozważenia' : 'pominięta'}`)));
+    expect(f.columns.map(c => c.label)).toEqual(['Dane ułożone po amount: do rozważenia 2 z 4', 'Wartości rozsiane po pliku: do rozważenia 4 z 4']);
+    expect(f.columns.map(c => c.layers.filter(l => l.text.endsWith('do rozważenia')).length)).toEqual([2, 4]);
+    const limits = [lazyKb.rowGroups.otherThresholds.low, lazyKb.rowGroups.threshold, lazyKb.rowGroups.otherThresholds.high];
+    expect(limits).toEqual(lazy.pushdown.filters);
+    expect(limits.map(limit => lazyKb.rowGroups.sorted.filter(g => g.max > limit).length)).toEqual([4, 2, 1]);
+    expect(limits.map(limit => lazyKb.keptGroups(lazyKb.rowGroups.scattered, limit))).toEqual([4, 4, 4]);
     const prose = text('predicate-pushdown');
-    for (const phrase of ['te z maksimum 400 i 850', 'Przy progu 2000 do rozważenia zostałaby 1 grupa, a przy progu 300 wszystkie 4', 'nie ma czego pominąć: każda grupa może zawierać pasujący wiersz']) expect(prose).toContain(phrase);
+    for (const phrase of ['te z maksimum 400 i 850', 'Przy progu 2000 do rozważenia zostałaby 1 grupa, a przy progu 300 wszystkie 4', 'nie ma czego pominąć: każda grupa może zawierać pasujący wiersz', 'Pudła z napisem „10–400” nie musisz otwierać']) {
+      expect(prose).toContain(phrase);
+    }
+    // Archiwum z pudłami i znany pruning stoją przed nazwami row groups i predicate pushdown.
+    expect(prose.indexOf('archiwum')).toBeLessThan(prose.indexOf('<b>row groups</b>'));
+    expect(prose.indexOf('<b>row groups</b>')).toBeLessThan(prose.indexOf('<b>predicate pushdown</b>'));
   });
   it('pushdown na prawdziwym pliku: 46 138 wierszy tylko dla danych posortowanych z włączonym pushdownem', () => {
     const t = tableBy('predicate-pushdown', 'Wiersze oddane przez skan');
@@ -1216,14 +1302,22 @@ describe('Knowledge Base: liczby w tekście rozdziału Transformations, Actions 
     const prose = text('predicate-pushdown');
     for (const phrase of ['400 000 wierszy w 31 row groups', 'spełnia 39 920 wierszy', `W lokalnym teście (${ENV})`, '4 grupy z 31, których maksimum przekracza 4500', '<code>[IsNotNull(amount), GreaterThan(amount,4500)]</code>']) expect(prose).toContain(phrase);
   });
-  it('druga akcja: kod i wydruk są z lekcji, licznik pokazuje 9, 18 i 27, a wyjątek to powtórzone collect()', () => {
+  it('druga akcja: kod i wydruk są z Academy, licznik pokazuje 9, 18 i 27, a wyjątek to powtórzone collect()', () => {
     expect(code('druga-akcja', 'python').map(squash)).toEqual([squash(lazy.tasks.predict.code.replace(/#.*$/m, ''))]);
     expect(lazy.tasks.predict.options[lazy.tasks.predict.correct]).toBe('27');
     expect(code('druga-akcja', 'plan')).toEqual([printed(recount.output!)]);
     expect(printed(recount.output!)).toContain('bez cache:  po show() 9, po count() 18');
     expect(printed(recount.output!)).toContain('collect() dwa razy na tym samym DataFrame: 9, potem 9');
     const prose = text('druga-akcja');
-    for (const phrase of [`W lokalnym teście (${ENV}, bez cache) licznik pokazał kolejno 9, 18 i 27`, '9 wierszy w jednej partycji', 'jeden etap wykonany i jeden pominięty', '„may be recomputed”']) expect(prose).toContain(phrase);
+    for (const phrase of [`W lokalnym teście (${ENV}, bez cache) licznik pokazał kolejno 9, 18 i 27`, '9 subskrypcji, zapisane w jednej <b>partycji</b>', 'jeden etap wykonany i jeden pominięty', '„may be recomputed”', 'może policzyć część albo całość planu od nowa']) {
+      expect(prose).toContain(phrase);
+    }
+    expect(figureOf('druga-akcja', 'lanes').lanes[0].steps.map(s => s.where)).toEqual(['plan od źródła, licznik 9', 'plan od źródła, licznik 18', 'plan od źródła, licznik 27']);
+    expect(lazyKb.lab.recount).toEqual([9, 18, 27]);
+    // Przepis i kuchnia stoją przed eksperymentem z UDF, a wąski wyjątek jest w ramce, nie w głównym toku.
+    expect(prose.indexOf('kuchnia gotuje drugi raz')).toBeLessThan(prose.indexOf('<b>UDF</b>'));
+    const exception = section('druga-akcja').find(b => b.type === 'callout' && b.title.includes('ponowne użycie wyników'));
+    expect(exception?.type === 'callout' && exception.tone).toBe('deeper');
     for (const row of [
       '| Wiersze przerobione przez filter: show, count, show bez cache | 9, 18, 27 |',
       '| Druga akcja, plan z shuffle\'em: collect + collect na tym samym DataFrame | 9, 9. W Spark UI: 1 stage wykonany, 1 pominięty (skipped). Tak samo z AQE i bez |',
@@ -1235,7 +1329,15 @@ describe('Knowledge Base: liczby w tekście rozdziału Transformations, Actions 
   it('cache: 0 po samym cache(), potem 9, 9, 9, a take(1) zapamiętuje 1 partycję z 3', () => {
     expect(printed(recount.output!)).toContain('z cache():  po cache() 0, po show() 9, po count() 9, po drugim show() 9');
     const prose = text('cache');
-    for (const phrase of ['po samym <code>cache()</code> było 0, a po kolejnych trzech akcjach 9, 9 i 9', 'zapamiętało 1 partycję z 3 (licznik 3)', '(licznik 9, 3 z 3)', '<code>MEMORY_AND_DISK_DESER</code>', 'znów urósł o 9', `lokalnego testu <code>lazy_conditions_lab.py</code> (${ENV})`]) expect(prose).toContain(phrase);
+    for (const phrase of ['po samym <code>cache()</code> było 0, a po kolejnych trzech akcjach 9, 9 i 9', 'zapamiętał 1 partycję z 3 (licznik 3)', '(licznik 9, 3 z 3)', '<code>MEMORY_AND_DISK_DESER</code>', 'znów urósł o 9', `lokalnego testu <code>lazy_conditions_lab.py</code> (${ENV})`]) expect(prose).toContain(phrase);
+    expect(tableBy('cache', 'Licznik z cache()').rows.map(r => [plain(r[0]), r[1], r[2]])).toEqual([['1. show()', '9', '9'], ['2. count()', '18', '9'], ['3. show()', '27', '9']]);
+    const fill = figureOf('cache', 'stacks');
+    expect(fill.columns.map(c => c.label)).toEqual(['Po cache(): licznik 0', 'Po take(1): licznik 3', 'Po count(): licznik 9']);
+    expect(fill.columns.map(c => c.layers.filter(l => l.text === 'w cache').length)).toEqual([0, 1, 3]);
+    for (const column of fill.columns) expect(column.layers.length).toBe(3);
+    // Lodówka stoi przed listą czterech własności, a nazwa poziomu przechowywania dopiero w ramce.
+    expect(prose.indexOf('do lodówki')).toBeLessThan(prose.indexOf('Cztery własności'));
+    expect(section('cache').filter(b => b.type === 'p').map(b => (b.type === 'p' ? b.html : '')).join(' ')).not.toContain('MEMORY_AND_DISK_DESER');
     expect(lazy.tasks.predict.cacheOptions[lazy.tasks.predict.cacheCorrect]).toBe('9');
     for (const row of [
       '| To samo z `cache()` | 0 po samym cache, potem 9, 9, 9 |',
@@ -1248,7 +1350,7 @@ describe('Knowledge Base: liczby w tekście rozdziału Transformations, Actions 
       'Stare partycje są usuwane z cache w trybie LRU'
     ]) expect(facts).toContain(row);
   });
-  it('błędy: wydruk jest z lekcji, kod ma te same trzy wiersze i ten sam rzut, a trzy warunki mają pokrycie w labie', () => {
+  it('błędy: wydruk jest z Academy, kod ma te same trzy wiersze i ten sam rzut, a warunki mają pokrycie w labie', () => {
     expect(code('bledy', 'plan')).toEqual([printed(errors.output!)]);
     const snippet = squash(code('bledy', 'python')[0]);
     const source = squash(lazy.tasks.findCause.lines.join('\n'));
@@ -1258,6 +1360,12 @@ describe('Knowledge Base: liczby w tekście rozdziału Transformations, Actions 
     }
     expect(lazy.tasks.findCause.lines[lazy.tasks.findCause.correct]).toContain('.cast("int")');
     expect(errors.choices[errors.correct]).toBe('Dopiero w show()');
+    // Trzy akcje na DataFrame z wadliwym rzutem: błąd tylko tam, gdzie akcja potrzebuje kolumny amount.
+    expect(tableBy('bledy', 'Wynik').rows.map(r => [plain(r[0]), r[1], plain(r[2])])).toEqual([
+      ['big.show()', 'tak, przez filtr', 'błąd CAST_INVALID_INPUT'],
+      ['typed.select("id").collect()', 'nie', 'bez błędu'],
+      ['typed.count()', 'nie', 'bez błędu']
+    ]);
     for (const row of [
       '| Literówka w nazwie kolumny | `AnalysisException` od razu, przy definicji |',
       '| `cast("int")` na wartości `"abc"` | brak błędu przy definicji, `CAST_INVALID_INPUT` przy akcji |',
@@ -1265,11 +1373,15 @@ describe('Knowledge Base: liczby w tekście rozdziału Transformations, Actions 
       '| Zły rzut przy `spark.sql.ansi.enabled=false` (DataFrame zbudowany po zmianie ustawienia) | brak błędu, wartość `NULL` |',
       '| `try_cast` zamiast `cast`, ANSI włączone | brak błędu, wartość `NULL` |',
       'Spark Connect odkłada analizę i rozwiązywanie nazw do wykonania (albo do odczytu schematu)',
-      'Tylko API Spark Connect'
+      'Tylko API Spark Connect',
+      '„By default, spark.sql.ansi.enabled is true'
     ]) expect(facts).toContain(row);
     expect(text('bledy')).toContain('Tego wariantu lab nie uruchamia');
+    // Spark Connect jest w ramce ostrzegawczej w głównym toku, bo dotyczy serverless w Databricks.
+    const connect = section('bledy').find(b => b.type === 'callout' && b.html.join(' ').includes('Spark Connect'));
+    expect(connect?.type === 'callout' && connect.tone).toBe('warn');
   });
-  it('joby: wydruk jest z lekcji, a 1, 5, 21 i 200 partycji daje 1, 2, 3 i 5 jobów', () => {
+  it('joby: wydruk jest z Academy, a 1, 5, 21 i 200 partycji daje 1, 2, 3 i 5 jobów', () => {
     expect(code('joby', 'plan')).toEqual([printed(jobs.output!)]);
     expect(printed(jobs.output!)).toContain('AQE=true   show(): 2   count(): 3   collect(): 2');
     expect(printed(jobs.output!)).toContain('AQE=false  show(): 5   count(): 1   collect(): 1');
@@ -1287,37 +1399,66 @@ describe('Knowledge Base: liczby w tekście rozdziału Transformations, Actions 
       return n;
     };
     expect(t.rows.map(r => tries(Number(r[0])))).toEqual(t.rows.map(r => Number(r[1])));
+    expect(t.rows.map(r => lazyKb.showTries(Number(r[0])))).toEqual(t.rows.map(r => Number(r[1])));
     const prose = text('joby');
-    for (const phrase of [`W lokalnym teście (${ENV})`, '1, 4, 16, 64 i resztę', 'wniosek z eksperymentu', 'od wersji 3.2.0']) expect(prose).toContain(phrase);
+    for (const phrase of [`W lokalnym teście (${ENV})`, '1, 4, 16, 64 i resztę', 'wniosek z eksperymentu', 'od wersji 3.2.0', 'Zdanie „jedna akcja to jeden job” jest więc za proste']) expect(prose).toContain(phrase);
     expect(facts).toContain('AQE domyślnie włączone od Apache Spark 3.2.0');
     expect(chapter.keyPoints.join(' ')).toContain('dało 2 joby z AQE i 5 bez');
   });
   it('wyniki labów są podpisane jako lokalne testy, a rozdział nie mówi „zmierzyłem”', () => {
     for (const sectionId of ['transformacje-akcje', 'przed-akcja', 'predicate-pushdown', 'druga-akcja', 'cache', 'joby']) expect(text(sectionId), sectionId).toMatch(/lokaln(ym|ego) te[sś]/);
     expect(chapter.lead.join(' ')).toMatch(/PySpark 4\.0\.1 i 4\.3\.0, klasyczny PySpark w trybie <code>local\[3\]<\/code>.*nie gwarancje Sparka/);
-    expect(JSON.stringify(chapter)).not.toMatch(/zmierzy/i);
+    expect(whole).not.toMatch(/zmierzy/i);
+    // Uruchomienie kontrolne labów z dnia przebudowy jest odnotowane w verified-facts.
+    expect(facts).toContain('Uruchomienie kontrolne 2026-11-29');
+  });
+  it('każdy most do Snowflake, dbt albo pandas mówi, gdzie analogia się kończy', () => {
+    const bridges = chapter.sections.flatMap(s => s.blocks).flatMap(b => (b.type === 'callout' && b.tone === 'known' ? [b] : []));
+    expect(bridges.length).toBe(chapter.sections.length);
+    for (const bridge of bridges) {
+      expect(bridge.html.length, bridge.title).toBeGreaterThanOrEqual(2);
+      expect(bridge.html.slice(1).join(' '), bridge.html[0].slice(0, 50)).toMatch(/analogi/i);
+    }
+    // Każda część ma co najmniej jeden taki most.
+    for (const s of chapter.sections) expect(s.blocks.some(b => b.type === 'callout' && b.tone === 'known'), s.id).toBe(true);
+    const cheat = tableBy('w-praktyce', 'Gdzie analogia się kończy').rows;
+    expect(cheat.map(r => plain(r[0]))).toEqual([
+      'DataFrame w pandas', 'Model dbt, zwłaszcza ephemeral', 'dbt run', 'Optymalizator Snowflake i EXPLAIN', 'Pruning mikropartycji', 'Result cache', 'Błąd kompilacji i błąd wykonania', 'Query Profile'
+    ]);
+    for (const row of cheat) expect(row[2].length, row[0]).toBeGreaterThan(20);
+  });
+  it('ma ilustrację albo tabelę w każdej części, kod w trzech językach i nazwy ustawień w ramkach', () => {
+    for (const s of chapter.sections) expect(s.blocks.some(b => b.type === 'figure' || b.type === 'table' || b.type === 'tables'), s.id).toBe(true);
+    const langs = new Set(chapter.sections.flatMap(s => s.blocks).flatMap(b => (b.type === 'code' ? [b.lang] : [])));
+    for (const lang of ['sql', 'python', 'plan']) expect(langs.has(lang as 'sql')).toBe(true);
+    // Nazwy ustawień i trybów stoją w ramkach z dopowiedzeniami albo w części „Głębiej”, nie w głównym toku.
+    const mainFlow = chapter.sections.flatMap(s => {
+      const deepAt = s.blocks.findIndex(b => b.type === 'h3' && b.text.startsWith('Głębiej'));
+      return (deepAt === -1 ? s.blocks : s.blocks.slice(0, deepAt)).flatMap(b => (b.type === 'p' ? [b.html] : b.type === 'list' ? b.items : []));
+    }).join(' ');
+    for (const detail of ['spark.sql.parquet.filterPushdown', 'MEMORY_AND_DISK_DESER', 'scaleUpFactor', 'try_cast', '3.2.0', 'Catalyst']) expect(mainFlow, detail).not.toContain(detail);
+  });
+  it('nowe źródła przebudowy są na liście', () => {
+    const urls = chapter.sources.map(s => s.url);
+    for (const url of [
+      'https://spark.apache.org/docs/latest/api/python/getting_started/quickstart_df.html',
+      'https://spark.apache.org/docs/latest/api/python/reference/pyspark.sql/api/pyspark.sql.DataFrame.explain.html',
+      'https://spark.apache.org/docs/latest/sql-ref-ansi-compliance.html',
+      'https://docs.getdbt.com/docs/build/materializations',
+      'https://docs.snowflake.com/en/sql-reference/sql/explain'
+    ]) expect(urls).toContain(url);
   });
   it('nie mówi o sobie „lekcja” i nie używa haseł z dymkami, których PDF nie pokaże', () => {
-    expect(JSON.stringify(chapter.sections)).not.toMatch(/lekcj/i);
-    expect(JSON.stringify(chapter)).not.toContain('<term');
+    expect(JSON.stringify([chapter.lead, chapter.sections, chapter.keyPoints, chapter.glossary, chapter.misconceptions])).not.toMatch(/lekcj/i);
+    expect(whole).not.toContain('<term');
   });
   it('nie używa strzałek, których nie ma w czcionkach osadzanych w PDF', () => {
-    expect(JSON.stringify(chapter)).not.toMatch(/[→←↔⇒]/);
+    expect(whole).not.toMatch(/[→←↔⇒]/);
   });
   it('błędne przekonania nie powtarzają dosłownie tytułów ramek z treści', () => {
     const titles = chapter.sections.flatMap(s => s.blocks).flatMap(b => (b.type === 'callout' ? [b.title] : []));
     for (const m of chapter.misconceptions) for (const title of titles) expect(m.myth.includes(title) || title.includes(m.myth), m.myth).toBe(false);
   });
-  it('treść główna rozdziału jest krótsza od lekcji', () => {
-    const main = wordCount({ ...chapter, keyPoints: [], glossary: [], misconceptions: [] });
-    const strings: string[] = [];
-    const walk = (v: unknown): void => {
-      if (typeof v === 'string') strings.push(v);
-      else if (Array.isArray(v)) v.forEach(walk);
-      else if (v && typeof v === 'object') Object.values(v).forEach(walk);
-    };
-    walk({ ...lazy });
-    const lessonWords = strings.join(' ').replace(/<[^>]+>/g, ' ').split(/\s+/).filter(Boolean).length;
-    expect(main).toBeLessThan(lessonWords);
-  });
+  // Tego rozdziału nie dotyczy test „treść główna krótsza od lekcji”. Po przebudowie to samodzielny podręcznik
+  // od podstaw, bez limitu długości (decyzja Macieja z 2026-11-29), a nie skrót lekcji.
 });
