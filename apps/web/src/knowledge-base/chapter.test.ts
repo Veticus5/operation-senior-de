@@ -9,6 +9,7 @@ import * as snow from '@content/snowflake/architecture/lesson';
 import * as shop from '@content/knowledge-base/databricks/example';
 import { versions } from '@content/knowledge-base/databricks/comparison';
 import * as fundamentals from '@content/spark/fundamentals/lesson';
+import * as office from '@content/knowledge-base/spark-fundamentals/example';
 import * as lazy from '@content/spark/lazy-evaluation/lesson';
 import { credits, inherited, mustScan } from '../academy/snowflake-architecture/Visuals';
 import { countryReport, fanoutResult, fanoutRows, matchVersions, mrrByMonth, refundRates, rlsView, semanticCount, threeNumbers, totalRevenue } from '../academy/data-modeling/model';
@@ -51,8 +52,8 @@ describe('Knowledge Base: rejestr rozdziałów', () => {
       'bundles-cicd', 'microsoft', 'wybor-platformy'
     ]);
     expect(chapterById('spark-fundamentals')!.sections.map(s => s.id)).toEqual([
-      'jedna-maszyna', 'silnik-rozproszony', 'driver-executory', 'rownoleglosc', 'awarie', 'pamiec-drivera', 'dataframe', 'spark-pyspark-databricks',
-      'wybor-narzedzia'
+      'jedna-maszyna', 'silnik-rozproszony', 'driver-executory', 'rownoleglosc', 'etapy-shuffle', 'awarie', 'dataframe', 'pamiec-drivera',
+      'spark-pyspark-databricks', 'wybor-narzedzia'
     ]);
     expect(chapterById('spark-lazy-evaluation')!.sections.map(s => s.id)).toEqual([
       'linijka-po-linijce', 'transformacje-akcje', 'przed-akcja', 'plan-po-optymalizacji', 'predicate-pushdown', 'druga-akcja', 'cache', 'bledy', 'joby',
@@ -838,166 +839,255 @@ describe('Knowledge Base: rozdział Databricks Platform & Delta Lake po przebudo
   // od podstaw, bez limitu długości (decyzja Macieja z 2026-11-29), a nie skrót lekcji 08.
 });
 
-describe('Knowledge Base: liczby w tekście rozdziału Apache Spark Fundamentals wynikają z danych lekcji', () => {
+describe('Knowledge Base: rozdział Apache Spark Fundamentals po przebudowie dydaktycznej', () => {
   const id = 'spark-fundamentals';
   const chapter = chapterById(id)!;
   const section = (sectionId: string) => chapter.sections.find(s => s.id === sectionId)!.blocks;
   const text = (sectionId: string) => section(sectionId).flatMap(b => (b.type === 'p' ? [b.html] : b.type === 'list' ? b.items : b.type === 'callout' ? b.html : [])).join(' ');
+  const plain = (cell: string) => cell.replace(/<\/?(b|code)>/g, '');
   const tableBy = (sectionId: string, column: string) => {
     const found = section(sectionId).find(b => b.type === 'table' && b.columns.includes(column));
     if (found?.type !== 'table') throw new Error(`brak tabeli z kolumną ${column}`);
     return found;
   };
+  const minis = (sectionId: string) => section(sectionId).flatMap(b => (b.type === 'tables' ? b.tables : []));
   const code = (sectionId: string, lang: string) => section(sectionId).flatMap(b => (b.type === 'code' && b.lang === lang ? [b.code] : []));
-  const figureOf = <K extends KbFigure['kind']>(sectionId: string, kind: K) => {
-    const found = section(sectionId).flatMap(b => (b.type === 'figure' ? [b.figure] : [])).find(f => f.kind === kind);
-    if (!found) throw new Error(`brak ilustracji ${kind} w części ${sectionId}`);
-    return found as Extract<KbFigure, { kind: K }>;
+  const figuresOf = <K extends KbFigure['kind']>(sectionId: string, kind: K) =>
+    section(sectionId).flatMap(b => (b.type === 'figure' && b.figure.kind === kind ? [b.figure as Extract<KbFigure, { kind: K }>] : []));
+  const whole = JSON.stringify(chapter);
+  const body = JSON.stringify([chapter.lead, chapter.sections, chapter.keyPoints, chapter.glossary, chapter.misconceptions]);
+  const partOf = (sectionId: string) => chapter.sections.findIndex(s => s.id === sectionId) + 1;
+  /** Niezależny rachunek na 12 zamówieniach: przychód z opłaconych na dzień, w całości i dla jednego kawałka. */
+  const revenue = (rows: office.Order[]) => {
+    const out: Record<string, number> = {};
+    for (const o of rows) if (o.status === 'paid') out[o.day] = (out[o.day] ?? 0) + o.amount;
+    return out;
   };
-  const { fit, cluster, stack, choose } = fundamentals;
 
+  it('wskazuje lekcję 00, ma jej tytuł i części w kolejności z example.ts', () => {
+    expect(chapter.lessonId).toBe(fundamentals.meta.id);
+    expect(chapter.title).toBe(fundamentals.meta.title);
+    expect(chapter.sections.map(s => s.id)).toEqual([...office.ORDER]);
+    const refs = [...whole.matchAll(/częś(?:ć|ci|ciach) (\d+)(?:(?:–|, | i )(\d+))?/g)].flatMap(m => [m[1], m[2]].filter(Boolean).map(Number));
+    expect(refs.length).toBeGreaterThan(15);
+    for (const n of refs) expect(n >= 1 && n <= chapter.sections.length, `część ${n}`).toBe(true);
+    expect(chapter.lead.join(' ')).toContain(`części ${partOf('silnik-rozproszony')}–${partOf('awarie')}`);
+    // Kod DataFrame stoi przed częścią, która używa jego metod collect() i toPandas().
+    expect(partOf('dataframe')).toBeLessThan(partOf('pamiec-drivera'));
+  });
   it('zbiór kontra pamięć: 32, 320 i 3200 kawałków, a największy zbiór jest ponad 6 razy większy od pamięci', () => {
     const t = tableBy('jedna-maszyna', 'Zbiór');
-    expect(t.columns).toEqual(['Zbiór', `W całości, pamięć ${fit.ramGb} GB`, `Kawałki po ${fit.chunkMb} MB`]);
-    expect(t.rows.map(r => r[0])).toEqual(fit.sizes.map(gb => `${gb} GB`));
-    expect(t.rows.map(r => Number(r[2]))).toEqual(fit.sizes.map(gb => (gb * 1024) / fit.chunkMb));
+    expect(t.columns).toEqual(['Zbiór', 'W całości, pamięć 64 GB', 'Kawałki po 128 MB']);
+    expect(t.rows.map(r => r[0])).toEqual(['4 GB', '40 GB', '400 GB']);
+    expect(t.rows.map(r => Number(r[2]))).toEqual([4, 40, 400].map(gb => (gb * 1024) / 128));
     expect(t.rows.map(r => r[2])).toEqual(['32', '320', '3200']);
-    // Werdykt dla całości w pamięci idzie za stanem z lekcji: mieści się, ryzyko, nie mieści się.
-    expect(fit.verdicts.map(v => v.state)).toEqual(['ok', 'risk', 'no']);
     expect(t.rows.map(r => r[1])).toEqual(['mieści się z dużym zapasem', 'mieści się tylko na papierze', 'nie mieści się']);
-    expect([fit.ramGb, fit.chunkMb]).toEqual([64, 128]);
-    expect(fit.sizes[2] / fit.ramGb).toBeGreaterThan(6);
+    expect(400 / 64).toBeGreaterThan(6);
     expect(text('jedna-maszyna')).toContain('ponad 6 razy większy');
     expect(t.caption).toMatch(/^Ilustracja, nie pomiar/);
     // 128 MB to wartość domyślna z dokumentacji, spisana w verified-facts.
     expect(facts).toContain('`spark.sql.files.maxPartitionBytes` domyślnie 134217728 (128 MB)');
+  });
+  it('12 zamówień: 9 opłaconych, 7 sum częściowych i przychód 220, 180 i 180', () => {
+    const tablesOfChunks = minis('jedna-maszyna');
+    expect(tablesOfChunks.map(t => t.name)).toEqual(['kawałek A', 'kawałek B', 'kawałek C']);
+    expect(tablesOfChunks.map(t => t.rows.length)).toEqual([4, 4, 4]);
+    expect(tablesOfChunks.flatMap(t => t.rows.map(r => Number(r[0])))).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    const all = office.chunks.flatMap(c => c.rows);
+    expect(all.filter(o => o.status === 'paid').length).toBe(9);
+    const perChunk = office.chunks.map(c => revenue(c.rows));
+    expect(perChunk.map(r => Object.keys(r).length)).toEqual([2, 3, 2]);
+    expect(perChunk.reduce((n, r) => n + Object.keys(r).length, 0)).toBe(7);
+    expect(revenue(all)).toEqual({ '11-01': 220, '11-02': 180, '11-03': 180 });
+    const t = tableBy('jedna-maszyna', 'Razem');
+    expect(t.rows.map(r => r.map(plain))).toEqual([
+      ['11-01', '150', '70', '–', '220'],
+      ['11-02', '60', '80', '40', '180'],
+      ['11-03', '–', '30', '150', '180']
+    ]);
+    const prose = text('jedna-maszyna');
+    for (const n of ['Z 12 zamówień zostaje 9', 'dwie sumy częściowe (11-01: 150, 11-02: 60), kawałek B trzy, kawałek C dwie', 'Razem 7 sum częściowych', '220 dla 11-01, 180 dla 11-02, 180 dla 11-03']) {
+      expect(prose).toContain(n);
+    }
+    // Ten sam wynik wraca jako tabela zapisana przez kod DataFrame.
+    expect(minis('dataframe')[0].rows).toEqual([['11-01', '220'], ['11-02', '180'], ['11-03', '180']]);
+  });
+  it('analogia biura stoi przed nazwami Sparka i ma komplet pięciu ról', () => {
+    expect(tableBy('driver-executory', 'W biurze').rows.map(r => plain(r[1]))).toEqual(['Partycja', 'Task', 'Executor', 'Driver', 'Storage']);
+    const intro = text('silnik-rozproszony');
+    expect(intro.indexOf('Kierownik sam niczego nie liczy')).toBeLessThan(intro.indexOf('<b>Apache Spark</b>'));
+    const order = section('driver-executory').flatMap(b => (b.type === 'h3' ? [b.text] : []));
+    expect(order.slice(0, 4)).toEqual(['Teczka, czyli partycja', '„Przelicz tę teczkę”, czyli task', 'Pokój z pracownikami, czyli executor', 'Kierownik, czyli driver']);
+    // Biurko to rdzeń: dwa pokoje po dwa biurka dają cztery teczki naraz, tak jak pierwszy wiersz tabeli.
+    expect(text('rownoleglosc')).toContain('biurkiem jest <b>rdzeń</b>');
+    expect(text('rownoleglosc')).toContain('dwa pokoje po dwa biurka');
+    // Kierownik wydaje polecenia, a teczek nie nosi: dane nie płyną przez driver.
+    expect(body).not.toMatch(/rozdaje teczki|rozdawał teczki|daje każdemu teczkę/);
+    expect(text('driver-executory')).toContain('Teczki nie przechodzą przez biurko kierownika');
+    const shuffle = text('etapy-shuffle');
+    expect(shuffle.indexOf('przegródki')).toBeLessThan(shuffle.indexOf('<b>shuffle</b>'));
+    expect(shuffle).toContain('przegródka to nowa partycja');
+    expect(shuffle.indexOf('<b>shuffle</b>')).toBeLessThan(shuffle.indexOf('<b>etap</b>'));
+    expect(text('awarie').indexOf('gaśnie światło')).toBeLessThan(text('awarie').indexOf('jest uruchamiany ponownie'));
+    expect(shuffle.indexOf('W naszym przykładzie shuffle jest tani')).toBeGreaterThan(-1);
+    expect(text('pamiec-drivera').indexOf('Biurko kierownika')).toBeLessThan(text('pamiec-drivera').indexOf('<code>collect()</code>'));
+  });
+  it('klaster na ilustracji: 2 executory po 2 partycje, a driver dostaje statusy, nie wiersze', () => {
+    const [start, end] = figuresOf('driver-executory', 'clusters')[0].panels;
+    expect(start.nodes.map(n => n.name)).toEqual(['Driver', 'Executor 1', 'Executor 2']);
+    expect(start.nodes[0].note).toContain('4 taski');
+    expect(start.shared).toContain('4 partycjach');
+    expect(end.nodes[0].note).toBe('dostał statusy tasków, nie wiersze');
+    expect(end.shared).toBe('Storage: pliki wyniku');
+    expect(office.app.partitions / office.app.executors).toBe(2);
+    const walk = section('driver-executory').find(b => b.type === 'list' && b.ordered);
+    expect(walk).toMatchObject({ items: { length: 5 } });
+    expect(text('driver-executory')).toContain('driver nie dotyka ani jednego wiersza');
   });
   it('równoległość: cztery warianty z tabeli wynikają z liczby partycji i rdzeni', () => {
     const t = tableBy('rownoleglosc', 'Naraz');
     const rows = t.rows.map(r => r.map(Number));
     expect(rows.map(r => [r[0], r[2]])).toEqual([[2, 8], [4, 8], [4, 2], [1, 16]]);
     for (const [executors, slots, tasks, busy, rounds, idle] of rows) {
-      expect(cluster.executors).toContain(executors);
-      expect(cluster.partitions).toContain(tasks);
-      expect(slots).toBe(executors * cluster.coresPerExecutor);
+      expect(slots).toBe(executors * 2);
       expect(busy).toBe(Math.min(tasks, slots));
       expect(rounds).toBe(Math.ceil(tasks / slots));
       expect(idle).toBe(slots - busy);
     }
     expect(rows.map(r => r.slice(3))).toEqual([[4, 2, 0], [8, 1, 0], [2, 1, 6], [2, 8, 0]]);
     const prose = text('rownoleglosc');
-    for (const phrase of ['8 tasków i 4 rdzenie, więc naraz liczą się 4', 'każdy z 8 tasków ma własny rdzeń', '6 rdzeni stoi', 'jeden executor liczy 16 tasków po 2 naraz, w 8 turach', '4 taski naraz i 28 rdzeni bez pracy', `każdy executor ma ${cluster.coresPerExecutor} rdzenie`]) {
+    for (const phrase of ['8 tasków i 4 rdzenie, więc naraz liczą się 4', 'Każdy z 8 tasków ma własny rdzeń', '6 rdzeni stoi', 'Jeden executor liczy 16 tasków po 2 naraz, w 8 turach', '4 taski naraz i 28 rdzeni bez pracy', 'każdy executor ma 2 rdzenie']) {
       expect(prose).toContain(phrase);
     }
     // Przykład w większej skali to pierwsze pytanie quizu z lekcji: 8 executorów po 4 rdzenie, 4 partycje.
     expect(fundamentals.quiz[0].q).toContain('8 executorów po 4 rdzenie. DataFrame ma 4 partycje');
-    expect(fundamentals.quiz[0].options[fundamentals.quiz[0].correct]).toBe('4');
     expect(8 * 4 - 4).toBe(28);
     expect(t.caption).toMatch(/^Ilustracja, nie pomiar/);
   });
-  it('oba wyniki z labu mają zakres: 12 partycji na local[3] to 12 tasków, naraz najwyżej 3', () => {
-    const prose = text('rownoleglosc');
-    expect(prose).toContain('w lokalnym teście z labu <code>labs/interview_bank/spark_checks.py</code>: 12 partycji przy <code>local[3]</code> dało 12 tasków, z których jednocześnie działały najwyżej 3');
-    expect(prose).toContain('Zakres: PySpark 4.0.1 i 4.3.0, ustawienia domyślne, jedna maszyna');
+  it('wyniki z labu mają zakres: 12 tasków i najwyżej 3 naraz oraz 150 rekordów w shuffle\'u', () => {
+    const scope = 'Zakres: PySpark 4.0.1 i 4.3.0, ustawienia domyślne, jedna maszyna';
+    expect(text('rownoleglosc')).toContain('w lokalnym teście z labu <code>labs/interview_bank/spark_checks.py</code>: 12 partycji przy <code>local[3]</code> dało 12 tasków, z których jednocześnie działały najwyżej 3');
+    expect(text('rownoleglosc')).toContain(scope);
     expect(facts).toContain('| 12 partycji na `local[3]` | 12 tasków, jednocześnie najwyżej 3 |');
-    // Drugi wynik lokalny stoi w błędnych przekonaniach, też z zakresem.
-    const driver = chapter.misconceptions.find(m => m.myth.startsWith('Driver nigdy'))!;
-    expect(driver.fact).toContain('W lokalnym teście (PySpark 4.0.1 i 4.3.0, <code>local[3]</code>)');
-    expect(facts).toContain('0 jobów, plan `LocalTableScan` (policzone przez driver)');
-    expect(JSON.stringify(chapter)).not.toMatch(/zmierzy/i);
+    expect(text('etapy-shuffle')).toContain('na 100 000 wierszy, 50 kluczach i 3 partycjach wejścia zapisało do shuffle\'u 150 rekordów, czyli 50 kluczy razy 3 partycje');
+    expect(text('etapy-shuffle')).toContain(scope);
+    expect(facts).toContain('| `groupBy(k).sum` na 100 000 wierszy, 50 kluczy, 3 partycje wejścia | 150 rekordów zapisanych do shuffle\'u (agregacja częściowa) |');
+    expect(facts).toContain('| Sort-merge join po `k`, ta sama tabela | 100 000 rekordów zapisanych do shuffle\'u |');
+    expect(facts).toContain('| `SELECT … FROM VALUES … WHERE …` + `collect()` | 0 jobów, plan `LocalTableScan` (policzone przez driver) |');
+    expect(body).toContain('bez uruchamiania joba');
+    expect(body).not.toMatch(/zmierzy/);
   });
-  it('wartości domyślne i daty w tekście są w docs/verified-facts.md', () => {
-    expect(text('awarie')).toContain('<code>spark.task.maxFailures</code>, domyślnie 4');
+  it('shuffle i etapy: 3 taski w etapie 1, 3 w etapie 2 i sumy 150 + 70, 60 + 80 + 40, 30 + 150', () => {
+    const [stage1, stage2] = figuresOf('etapy-shuffle', 'lanes')[0].lanes;
+    expect(stage1.steps.map(s => s.where)).toEqual(['filtr, potem 2 sumy częściowe', 'filtr, potem 3 sumy częściowe', 'filtr, potem 2 sumy częściowe']);
+    expect(stage2.steps.map(s => [s.name, s.where])).toEqual([
+      ['11-01', '150 + 70 = 220'],
+      ['11-02', '60 + 80 + 40 = 180'],
+      ['11-03', '30 + 150 = 180']
+    ]);
+    expect(tableBy('etapy-shuffle', 'Pojęcie').rows.map(r => plain(r[0]))).toEqual(['Job', 'Etap (stage)', 'Task']);
+    expect(text('etapy-shuffle')).toContain('Z 9 opłaconych zamówień robi się 7 sum częściowych');
+    expect(text('etapy-shuffle')).toContain('„Jeden task na partycję” obowiązuje <b>w ramach etapu</b>');
+  });
+  it('poprawki z review PR #38: etap w regule, limit porażek, Spark Connect, opis zamiast danych, ścieżki i kredyty', () => {
+    // (1) „Jeden task na partycję” zawsze z etapem, także w podsumowaniu i słowniku.
+    expect(chapter.keyPoints.join(' ')).toContain('Task to przeliczenie jednej partycji w ramach etapu');
+    expect(chapter.glossary.find(g => g.term === 'Task')!.def).toContain('w ramach jednego etapu');
+    expect(text('rownoleglosc')).toContain('nie znaczy, że większy klaster nigdy nie pomoże');
+    // (2) Limit porażek opisany jako kolejne porażki tego samego taska, a nie „czwarta porażka kończy job”.
+    expect(text('awarie')).toContain('liczbę kolejnych porażek tego samego taska');
+    expect(text('awarie')).toContain('To nie jest jedyna ścieżka');
+    expect(text('awarie')).toContain('<code>local[K,F]</code>');
+    expect(body).not.toMatch(/dopiero po czwartej z rzędu porażce|dopiero czwarta z rzędu porażka/);
+    // (3) Pamięć drivera przy collect dotyczy trybu klasycznego. W Spark Connect wynik trafia do klienta.
+    expect(text('pamiec-drivera')).toContain('Opis wyżej dotyczy klasycznego trybu');
+    expect(text('pamiec-drivera')).toContain('Zebrany wynik zajmuje wtedy pamięć klienta');
+    expect(text('spark-pyspark-databricks')).toContain('odczyt ze zdalnego storage nadal idzie siecią');
+    // (4) DataFrame to opis, a oba zapisy mają ten sam silnik bez obietnicy identycznego planu.
+    expect(text('dataframe')).toContain('nie zawiera zamówień wczytanych do pamięci Twojego programu');
+    expect(text('dataframe')).toContain('Nie jest to obietnica identycznego planu');
+    expect(text('dataframe')).toContain('Źródłem nie muszą być pliki');
+    // (5) Kod nie ma ścieżek s3://, a podwajanie kredytów dotyczy starszej generacji warehouse'ów.
+    expect(whole).not.toContain('s3://');
+    expect(code('dataframe', 'python')[0]).toContain('spark.read.parquet(orders_path)');
+    expect(text('rownoleglosc')).toContain('W generacji 1 każdy kolejny rozmiar to dwa razy więcej kredytów');
+  });
+  it('wartości domyślne i daty w tekście są w docs/verified-facts.md i stoją w ramkach, nie w głównym toku', () => {
+    const deep = (sectionId: string) => section(sectionId).flatMap(b => (b.type === 'callout' && b.tone === 'deeper' ? b.html : [])).join(' ');
+    const main = (sectionId: string) => section(sectionId).flatMap(b => (b.type === 'p' ? [b.html] : b.type === 'list' ? b.items : [])).join(' ');
+    expect(deep('awarie')).toContain('<code>spark.task.maxFailures</code>, domyślnie 4');
     expect(facts).toContain('`spark.task.maxFailures` domyślnie 4');
-    expect(text('pamiec-drivera')).toContain('<code>spark.driver.maxResultSize</code>, domyślnie 1 GB');
+    expect(deep('pamiec-drivera')).toContain('<code>spark.driver.maxResultSize</code>, domyślnie 1 GB');
     expect(facts).toContain('`spark.driver.maxResultSize` domyślnie 1g');
     expect(text('rownoleglosc')).toContain('2–4 partycje na każdy rdzeń');
     expect(facts).toContain('2-4 partitions for each CPU');
-    expect(text('rownoleglosc')).toContain('wartość domyślna <code>spark.task.cpus</code>');
+    expect(deep('rownoleglosc')).toContain('wartość domyślna ustawienia <code>spark.task.cpus</code>');
     expect(facts).toContain('`spark.task.cpus` domyślnie 1');
-    expect(text('driver-executory')).toContain('domyślnie wyłączona');
+    expect(deep('driver-executory')).toContain('domyślnie wyłączona');
     expect(facts).toContain('Dynamiczna alokacja: „disabled by default"');
-    for (const year of ['2009', '2010', '2013']) expect(text('silnik-rozproszony')).toContain(year);
+    expect(deep('etapy-shuffle')).toContain('<code>spark.sql.shuffle.partitions</code>, domyślnie 200');
+    for (const year of ['2009', '2010', '2013']) expect(deep('silnik-rozproszony')).toContain(year);
     expect(facts).toContain('Spark zaczął się w 2009 w UC Berkeley AMPLab, otwarty na początku 2010, w Apache Software Foundation od 2013');
     expect(chapter.lead.join(' ')).toContain('Apache Spark 4.3.0');
+    // Nazwy ustawień Sparka nie pojawiają się w głównym toku żadnej części.
+    for (const s of chapter.sections) expect(main(s.id), s.id).not.toMatch(/spark\.[a-z]+\.[a-zA-Z.]+/);
   });
-  it('klaster na ilustracji: 2 executory po 2 rdzenie liczą 4 partycje naraz, a driver dostaje statusy', () => {
-    const [start, end] = figureOf('driver-executory', 'clusters').panels;
-    expect(start.nodes.map(n => n.name)).toEqual(['Driver', 'Executor 1', 'Executor 2']);
-    expect(end.nodes.map(n => n.name)).toEqual(start.nodes.map(n => n.name));
-    const executors = start.nodes.length - 1;
-    expect(cluster.executors).toContain(executors);
-    expect(executors * cluster.coresPerExecutor).toBe(4);
-    expect(start.nodes[0].note).toContain('4 taski');
-    expect(start.shared).toContain('4 partycjach');
-    expect(end.nodes[0].note).toBe('dostał statusy tasków, nie wiersze');
+  it('wynik: tylko droga przez collect() obciąża driver, a trzy sposoby na wynik są w kodzie', () => {
+    const lanes = figuresOf('pamiec-drivera', 'lanes')[0].lanes;
+    expect(lanes.map(l => l.steps.some(s => s.hot))).toEqual([false, true]);
+    expect(lanes[1].steps.filter(s => s.hot).map(s => s.where)).toEqual(['z executorów do drivera', 'driver, jeden proces']);
+    for (const lane of lanes) expect(lane.steps.length).toBe(3);
+    const snippet = code('pamiec-drivera', 'python')[0];
+    for (const call of ['daily.write.parquet(daily_path)', 'orders.show(5)', 'daily.collect()']) expect(snippet).toContain(call);
   });
-  it('wynik: tylko droga przez collect() obciąża driver', () => {
-    const [stored, collected] = figureOf('pamiec-drivera', 'lanes').lanes;
-    expect(stored.steps.length).toBe(3);
-    expect(collected.steps.length).toBe(3);
-    expect(stored.steps.some(s => s.hot)).toBe(false);
-    expect(collected.steps.map(s => s.hot)).toEqual([false, true, true]);
-    expect(collected.label).toContain('collect()');
+  it('kod PySpark ma cztery instrukcje, a SQL ich odpowiedniki', () => {
+    const py = code('dataframe', 'python')[0];
+    for (const piece of ['spark.read.parquet(orders_path)', 'orders.status == "paid"', 'paid.groupBy("day").sum("amount")', 'daily.write.parquet(daily_path)']) expect(py).toContain(piece);
+    const q = code('dataframe', 'sql')[0];
+    for (const piece of ['CREATE TABLE daily_revenue AS', 'SELECT day, SUM(amount)', 'FROM orders', "WHERE status = 'paid'", 'GROUP BY day']) expect(q).toContain(piece);
+    const walk = section('dataframe').find(b => b.type === 'list' && b.ordered);
+    expect(walk).toMatchObject({ items: { length: 4 } });
+    // Skrypt z pierwszej części liczy to samo w pandas.
+    expect(code('jedna-maszyna', 'python')[0]).toContain('paid.groupby("day").amount.sum()');
   });
-  it('kod PySpark to kod z lekcji, tylko inaczej połamany, a SQL składa się z jego odpowiedników', () => {
-    const squash = (s: string) => s.replace(/\s+/g, '');
-    expect(code('dataframe', 'python').map(squash)).toEqual([squash(fundamentals.dataframe.lines.map(l => l.code).join(''))]);
-    const query = code('dataframe', 'sql')[0].replace(/\s+/g, ' ');
-    for (const label of fundamentals.dataframe.lines.flatMap(l => l.label.split('…'))) expect(query, label).toContain(label.trim());
-    const explained = section('dataframe').find(b => b.type === 'list' && b.ordered);
-    if (explained?.type !== 'list') throw new Error('brak listy objaśnień kodu');
-    expect(explained.items.length).toBe(fundamentals.dataframe.lines.length);
+  it('trzy warstwy: dwie górne są wspólne, dolna to miejsce uruchomienia', () => {
+    const stacks = figuresOf('spark-pyspark-databricks', 'stacks')[0];
+    expect(stacks.columns.map(c => c.label)).toEqual(['Laptop', 'Własny klaster', 'Databricks']);
+    for (const column of stacks.columns) expect(column.layers.slice(0, 2).map(l => l.text)).toEqual(['PySpark', 'Apache Spark']);
+    expect(new Set(stacks.columns.map(c => c.layers[2].text)).size).toBe(3);
   });
-  it('trzy warstwy: dwie górne są wspólne, dolna to miejsce uruchomienia z lekcji', () => {
-    const columns = figureOf('spark-pyspark-databricks', 'stacks').columns;
-    expect(columns.map(c => c.label)).toEqual(stack.places.map(x => x.label));
-    expect(columns.map(c => c.label)).toEqual(['Laptop', 'Własny klaster', 'Databricks']);
-    for (const [i, column] of columns.entries()) {
-      expect(column.layers.map(l => l.name)).toEqual([stack.api.role, stack.engine.role, stack.placeRole]);
-      expect(column.layers.map(l => l.text)).toEqual(['PySpark', 'Apache Spark', stack.places[i].name]);
-    }
-    expect(text('spark-pyspark-databricks')).toContain('<code>local[4]</code> to cztery wątki robocze i zero osobnych procesów executorów');
-    const local = fundamentals.quiz.find(q => q.q.includes('local[4]'))!;
-    expect(local.options[local.correct]).toBe('0');
-  });
-  it('wybór narzędzia: trzy sytuacje i punkty wyjścia są takie jak w lekcji', () => {
+  it('wybór narzędzia: trzy sytuacje i punkty wyjścia pandas, hurtownia, Spark', () => {
     const blocks = section('wybor-narzedzia');
-    const picks = blocks.flatMap(b => (b.type === 'p' ? [b.html.match(/^<b>Punkt wyjścia: (.+?)\.<\/b>/)?.[1]] : [])).filter(Boolean);
-    expect(picks).toEqual(choose.cases.map(c => choose.options[c.correct]));
-    expect(picks).toEqual(['pandas', 'Hurtownia', 'Spark']);
-    const paragraphs = blocks.flatMap(b => (b.type === 'p' ? [b.html] : []));
-    for (const c of choose.cases) {
-      expect(paragraphs).toContain(c.setup);
-      expect(paragraphs).toContain(`<b>Zastrzeżenie.</b> ${c.scope}`);
-      // Uzasadnienie z lekcji zaczyna się od nazwy narzędzia. Rozdział podaje ją w wyróżnieniu, więc nie powtarza jej w zdaniu.
-      expect(c.why.startsWith(`${choose.options[c.correct]}. `)).toBe(true);
+    const picks = blocks.flatMap(b => (b.type === 'p' ? [b.html.match(/^<b>Punkt wyjścia: ([^.]+)\.<\/b>/)?.[1]] : [])).filter(Boolean);
+    expect(picks).toEqual(['pandas', 'hurtownia', 'Spark']);
+    expect(picks).toEqual(fundamentals.choose.cases.map(c => fundamentals.choose.options[c.correct].toLowerCase().replace('spark', 'Spark')));
+    expect(blocks.filter(b => b.type === 'p' && b.html.startsWith('<b>Zastrzeżenie.</b>')).length).toBe(3);
+  });
+  it('każdy most do Snowflake, pandas, dbt albo SQL mówi, gdzie analogia się kończy', () => {
+    const bridges = chapter.sections.flatMap(s => s.blocks).flatMap(b => (b.type === 'callout' && b.tone === 'known' ? [b] : []));
+    expect(bridges.length).toBeGreaterThanOrEqual(9);
+    for (const bridge of bridges) {
+      expect(bridge.html.length, bridge.title).toBeGreaterThanOrEqual(2);
+      expect(bridge.html.slice(1).join(' '), bridge.html[0].slice(0, 50)).toMatch(/Analogia kończy się/);
     }
-    expect(blocks.filter(b => b.type === 'h3').length).toBe(choose.cases.length + 1);
+  });
+  it('ma ilustrację albo tabelę w każdej części', () => {
+    for (const s of chapter.sections) expect(s.blocks.some(b => b.type === 'figure' || b.type === 'table' || b.type === 'tables'), s.id).toBe(true);
   });
   it('nie mówi o sobie „lekcja” i nie używa haseł z dymkami, których PDF nie pokaże', () => {
-    expect(JSON.stringify(chapter.sections)).not.toMatch(/lekcj/i);
-    expect(JSON.stringify(chapter)).not.toContain('<term');
+    // Nota o źródłach wymienia sekcje „Lekcja 00”, „Lekcja 02” i „Lekcja 03” pliku verified-facts, więc jest poza tym sprawdzeniem.
+    expect(body).not.toMatch(/lekcj/i);
+    expect(whole).not.toContain('<term');
   });
   it('nie używa strzałek, których nie ma w czcionkach osadzanych w PDF', () => {
-    expect(JSON.stringify(chapter)).not.toMatch(/[→←↔⇒]/);
+    expect(whole).not.toMatch(/[→←↔⇒]/);
   });
   it('błędne przekonania nie powtarzają dosłownie tytułów ramek z treści', () => {
     const titles = chapter.sections.flatMap(s => s.blocks).flatMap(b => (b.type === 'callout' ? [b.title] : []));
     for (const m of chapter.misconceptions) for (const title of titles) expect(m.myth.includes(title) || title.includes(m.myth), m.myth).toBe(false);
   });
-  it('treść główna rozdziału jest krótsza od lekcji', () => {
-    const main = wordCount({ ...chapter, keyPoints: [], glossary: [], misconceptions: [] });
-    const strings: string[] = [];
-    const walk = (v: unknown): void => {
-      if (typeof v === 'string') strings.push(v);
-      else if (Array.isArray(v)) v.forEach(walk);
-      else if (v && typeof v === 'object') Object.values(v).forEach(walk);
-    };
-    walk({ ...fundamentals });
-    const lessonWords = strings.join(' ').replace(/<[^>]+>/g, ' ').split(/\s+/).filter(Boolean).length;
-    expect(main).toBeLessThan(lessonWords);
-  });
+  // Tego rozdziału nie dotyczy test „treść główna krótsza od lekcji”. Po przebudowie to samodzielny podręcznik
+  // od podstaw, bez limitu długości (decyzja Macieja z 2026-11-29), a nie skrót lekcji 00.
 });
 
 describe('Knowledge Base: liczby w tekście rozdziału Transformations, Actions & Lazy Evaluation wynikają z lekcji i labów', () => {
