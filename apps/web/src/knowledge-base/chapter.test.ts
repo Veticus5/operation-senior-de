@@ -6,10 +6,10 @@ import facts from '../../../../docs/verified-facts.md?raw';
 import { parseRich, termIds } from '../lib/richText';
 import * as modeling from '@content/data-modeling/dimensional-modeling/lesson';
 import * as snow from '@content/snowflake/architecture/lesson';
-import * as delta from '@content/databricks/platform-delta-lake/lesson';
+import * as shop from '@content/knowledge-base/databricks/example';
+import { versions } from '@content/knowledge-base/databricks/comparison';
 import * as fundamentals from '@content/spark/fundamentals/lesson';
 import * as lazy from '@content/spark/lazy-evaluation/lesson';
-import { canRead, mergeRows, snapshot, vacuumed, versionStatus, written } from '../academy/databricks-delta-lake/engine';
 import { credits, inherited, mustScan } from '../academy/snowflake-architecture/Visuals';
 import { countryReport, fanoutResult, fanoutRows, matchVersions, mrrByMonth, refundRates, rlsView, semanticCount, threeNumbers, totalRevenue } from '../academy/data-modeling/model';
 import { END, cellCounts, chapterRich, contentHash, outline, pdfPath, readingMinutes, scannedParts, wordCount } from './outline';
@@ -46,8 +46,8 @@ describe('Knowledge Base: rejestr rozdziałów', () => {
       'koszty', 'streams-tasks', 'time-travel-fail-safe', 'klony', 'role', 'izolacja-sharing', 'porownanie'
     ]);
     expect(chapterById('databricks-platform-delta-lake')!.sections.map(s => s.id)).toEqual([
-      'katalog-plikow', 'log-transakcyjny', 'rownolegle-zapisy', 'merge', 'schemat', 'time-travel-vacuum', 'male-pliki-optimize',
-      'data-skipping-clustering', 'change-data-feed', 'platforma', 'control-compute-storage', 'compute', 'unity-catalog', 'lakeflow',
+      'platforma', 'katalog-plikow', 'log-transakcyjny', 'checkpoint-deletion-vectors', 'rownolegle-zapisy', 'merge', 'schemat', 'time-travel-vacuum',
+      'male-pliki-optimize', 'data-skipping-clustering', 'control-compute-storage', 'compute', 'unity-catalog', 'change-data-feed', 'lakeflow',
       'bundles-cicd', 'microsoft', 'wybor-platformy'
     ]);
     expect(chapterById('spark-fundamentals')!.sections.map(s => s.id)).toEqual([
@@ -518,7 +518,7 @@ describe('Knowledge Base: liczby w tekście rozdziału Snowflake Architecture & 
   });
 });
 
-describe('Knowledge Base: liczby w tekście rozdziału Databricks Platform & Delta Lake wynikają z danych lekcji', () => {
+describe('Knowledge Base: rozdział Databricks Platform & Delta Lake po przebudowie dydaktycznej', () => {
   const id = 'databricks-platform-delta-lake';
   const chapter = chapterById(id)!;
   const section = (sectionId: string) => chapter.sections.find(s => s.id === sectionId)!.blocks;
@@ -530,221 +530,312 @@ describe('Knowledge Base: liczby w tekście rozdziału Databricks Platform & Del
     return found.rows.map(r => r.map(plain));
   };
   const minis = (sectionId: string) => section(sectionId).flatMap(b => (b.type === 'tables' ? b.tables : []));
-  const code = (sectionId: string) => section(sectionId).flatMap(b => (b.type === 'code' ? [b.code] : []));
-  const figureOf = <K extends KbFigure['kind']>(sectionId: string, kind: K) => {
-    const found = section(sectionId).flatMap(b => (b.type === 'figure' ? [b.figure] : [])).find(f => f.kind === kind);
-    if (!found) throw new Error(`brak ilustracji ${kind} w części ${sectionId}`);
-    return found as Extract<KbFigure, { kind: K }>;
+  const code = (sectionId: string, lang?: string) => section(sectionId).flatMap(b => (b.type === 'code' && (!lang || b.lang === lang) ? [b.code] : []));
+  const figuresOf = <K extends KbFigure['kind']>(sectionId: string, kind: K) =>
+    section(sectionId).flatMap(b => (b.type === 'figure' && b.figure.kind === kind ? [b.figure as Extract<KbFigure, { kind: K }>] : []));
+  const whole = JSON.stringify(chapter);
+  const partOf = (sectionId: string) => chapter.sections.findIndex(s => s.id === sectionId) + 1;
+  /** Niezależne od rozdziału odtworzenie logu: lista plików po commitach od 0 do `version`. */
+  const replay = (version: number, log = shop.commits) => {
+    const live = new Map<string, shop.DataFile>();
+    for (const c of log) {
+      if (c.version > version) continue;
+      c.remove.forEach(path => live.delete(path));
+      c.add.forEach(file => live.set(file.path, file));
+    }
+    return [...live.values()];
   };
-  /** Zapytanie z pojedynczymi odstępami: rozdział łamie linie inaczej niż lekcja. */
-  const flat = (q: string) => q.replace(/\s+/g, ' ').trim();
-  const commits = delta.log.commits;
-  const short = (path: string) => path.replace('.parquet', '');
 
-  it('przerwany job: katalog Parquet pokazuje 1200 zamówień, tabela Delta 1000, a miało być 1400', () => {
+  it('kolejność części jest taka jak w example.ts, a odsyłacze „część N” wskazują istniejące części', () => {
+    expect(chapter.sections.map(s => s.id)).toEqual([...shop.ORDER]);
+    const refs = [...whole.matchAll(/częś(?:ć|ci|ciach) (\d+)(?:(?:–|, | i )(\d+))?/g)].flatMap(m => [m[1], m[2]].filter(Boolean).map(Number));
+    expect(refs.length).toBeGreaterThan(40);
+    for (const n of refs) expect(n >= 1 && n <= chapter.sections.length, `część ${n}`).toBe(true);
+    // Wstęp obiecuje trzy bloki: mapę, tabelę od środka i platformę.
+    expect(chapter.lead.join(' ')).toContain(`części ${partOf('katalog-plikow')}–${partOf('data-skipping-clustering')}`);
+    expect(chapter.lead.join(' ')).toContain(`części ${partOf('control-compute-storage')}–${partOf('wybor-platformy')}`);
+  });
+  it('mapa: siedem elementów, pipeline w sześciu krokach i nagrania, które zostają plikami', () => {
+    expect(tableBy('platforma', 'Element').map(r => r[0])).toEqual(['Object storage', 'Parquet', 'Delta Lake', 'Apache Spark', 'Compute', 'Unity Catalog', 'Databricks']);
+    const lane = figuresOf('platforma', 'lanes')[0].lanes[0];
+    expect(lane.steps.map(s => s.name)).toEqual(['Plik JSON', 'orders_bronze', 'orders', 'revenue_daily', 'SQL warehouse', 'Dashboard']);
+    expect(tableBy('platforma', 'Krok').length).toBe(lane.steps.length);
+    const recordings = minis('platforma')[0];
+    expect(recordings.name).toBe('call_recordings');
+    expect(recordings.rows).toEqual(shop.recordings.rows);
+    expect(text('platforma')).toMatch(/MP3.*zostają plikami.*wolumenie<\/b> Unity Catalog/);
+    expect(text('platforma')).toContain(`${shop.recordings.volumePath}/${shop.recordings.rows[0][1]}`);
+    expect(text('platforma')).toContain('Parquet to <b>format pliku</b>. Delta Lake to <b>format tabeli</b>');
+  });
+  it('przerwany job: katalog pokazuje 1200 zamówień, lista 1000, a miało być 1400', () => {
     const sum = (files: { rows: number }[]) => files.reduce((n, f) => n + f.rows, 0);
-    const before = sum(delta.crash.oldFiles);
-    const written2 = delta.crash.newFiles.filter(f => f.written);
-    expect([before, before + sum(written2), before + sum(delta.crash.newFiles)]).toEqual([1000, 1200, 1400]);
-    const stacks = figureOf('katalog-plikow', 'stacks');
-    expect(stacks.columns.map(c => c.label)).toEqual(['Katalog Parquet: raport pokazuje 1200', 'Tabela Delta: raport pokazuje 1000']);
-    // Oba sposoby czytania widzą te same cztery pliki w katalogu. Różni je tylko to, które pliki należą do tabeli.
-    for (const column of stacks.columns) expect(column.layers.map(l => l.name)).toEqual([...delta.crash.oldFiles, ...written2].map(f => f.name));
+    const before = sum(shop.crash.before);
+    const done = shop.crash.planned.filter(f => f.written);
+    expect([before, before + sum(done), before + sum(shop.crash.planned)]).toEqual([1000, 1200, 1400]);
+    const stacks = figuresOf('katalog-plikow', 'stacks')[0];
+    expect(stacks.columns.map(c => c.label)).toEqual(['Czytanie katalogu: raport pokazuje 1200', 'Czytanie listy: raport pokazuje 1000']);
+    // Oba sposoby czytania widzą te same cztery pliki. Różni je tylko to, które pliki należą do tabeli.
+    for (const column of stacks.columns) expect(column.layers.map(l => l.name)).toEqual([...shop.crash.before, ...done].map(f => f.name));
     expect(stacks.columns.map(c => c.layers.filter(l => l.text.endsWith('czytany')).length)).toEqual([4, 2]);
-    for (const n of ['raport pokaże 1200 zamówień', 'przed jobem było 1000, po nim miało być 1400', 'raport pokazuje 1000 zamówień']) expect(text('katalog-plikow')).toContain(n);
-    expect(tableBy('katalog-plikow', delta.versus.columns[1])).toEqual(delta.versus.rows);
+    for (const n of ['Raport pokaże 1200 zamówień', 'przed jobem było 1000, po nim miało być 1400', 'pokazuje 1000 zamówień', 'dopisać 400 zamówień w 4 plikach po 100']) expect(text('katalog-plikow')).toContain(n);
+    expect(code('katalog-plikow', 'plan')[1]).toContain('part-0005 i part-0006: nie powstały');
+    // Cztery sytuacje z tekstu mają swoje wiersze w tabeli i odsyłają do właściwych części.
+    expect(tableBy('katalog-plikow', 'Sytuacja').map(r => r[3])).toEqual([
+      `część ${partOf('log-transakcyjny')}`,
+      `części ${partOf('log-transakcyjny')} i ${partOf('checkpoint-deletion-vectors')}`,
+      `część ${partOf('rownolegle-zapisy')}`,
+      `część ${partOf('time-travel-vacuum')}`
+    ]);
   });
-  it('log: akcje, lista plików i liczba wierszy w każdej wersji zgadzają się z modelem lekcji', () => {
+  it('log: akcje, lista plików i liczba wierszy w każdej wersji wynikają z odtworzenia commitów', () => {
     const rows = tableBy('log-transakcyjny', 'Akcje w commicie');
-    expect(rows).toEqual(commits.map(c => {
-      const state = snapshot(commits, c.version);
-      const actions = [...c.add.map(f => `add ${short(f.path)}`), ...c.remove.map(path => `remove ${short(path)}`)].join(', ');
-      return [`${c.version}: ${c.operation}`, actions, state.files.map(f => short(f.path)).join(', '), String(state.rows.length)];
+    expect(rows).toEqual(shop.commits.map(c => {
+      const files = replay(c.version);
+      const actions = [...c.add.map(f => `add ${f.path}`), ...c.remove.map(path => `remove ${path}`)].join(', ');
+      return [`${c.version}: ${c.operation}`, actions, files.map(f => f.path).join(', '), String(files.flatMap(f => f.rows).length)];
     }));
-    expect(rows.map(r => r[2])).toEqual(['part-a', 'part-a, part-b', 'part-b, part-c', 'part-c, part-d', 'part-e']);
-    expect(rows.map(r => r[3])).toEqual(['3', '5', '5', '4', '4']);
-    expect(minis('log-transakcyjny')[0].rows).toEqual(snapshot(commits, 1).rows.map(r => [String(r.id), r.customer, r.status, String(r.amount)]));
-    expect(written(commits, 4).length).toBe(5);
-    expect(text('log-transakcyjny')).toContain('tabela ma 4 wiersze w jednym pliku, a w katalogu leży 5 plików');
-    expect(flat(code('log-transakcyjny')[0])).toBe(flat(`${commits.slice(2).map(c => c.sql).join('; ')};`));
+    expect(rows.map(r => r[2])).toEqual(['part-a', 'part-a, part-b', 'part-b, part-c', 'part-c, part-d']);
+    expect(rows.map(r => r[3])).toEqual(['3', '5', '5', '4']);
+    expect(minis('log-transakcyjny')[0].rows).toEqual([['1', 'Ala', 'new', '120'], ['2', 'Borys', 'new', '80'], ['3', 'Celina', 'paid', '200']]);
+    expect(text('log-transakcyjny')).toContain('tabela ma 4 wiersze w 2 plikach, a w katalogu leżą 4 pliki danych');
+    // Każda operacja z tabeli ma w tekście swoje polecenie SQL, a katalog na końcu ma cztery wpisy logu.
+    expect(code('log-transakcyjny', 'sql').map(c => c.split(' ')[0])).toEqual(['INSERT', 'UPDATE', 'DELETE']);
+    const listing = code('log-transakcyjny', 'plan').at(-1)!;
+    for (const c of shop.commits) expect(listing).toContain(`${String(c.version).padStart(20, '0')}.json`);
+    expect(listing).toContain('part-a.parquet   zdjęty z listy w wersji 2');
+    expect(listing).toContain('part-d.parquet   należy do tabeli');
+    // Ilustracja UPDATE: przed zmianą dwa pliki na liście, po zmianie part-a leży w katalogu poza listą.
+    const [before, after] = figuresOf('log-transakcyjny', 'stacks')[0].columns;
+    expect(before.layers.map(l => l.name)).toEqual(replay(1).map(f => f.path));
+    expect(after.layers.filter(l => l.text.includes('na liście')).map(l => l.name)).toEqual(replay(2).map(f => f.path));
+    expect(after.layers.find(l => l.name === 'part-a')!.text).toBe('leży w katalogu, zdjęty z listy');
   });
-  it('równoległe zapisy: wynik czterech par jest taki jak w lekcji, a oba joby walczą o commit 5', () => {
+  it('checkpoint i deletion vectors: 13 plików logu kontra 3 oraz 3 zapisane wiersze kontra 1', () => {
+    const [log, vectors] = figuresOf('checkpoint-deletion-vectors', 'stacks');
+    expect([shop.checkpoint.lastCommit + 1, 1 + shop.checkpoint.lastCommit - shop.checkpoint.checkpointAt]).toEqual([13, 3]);
+    expect(log.columns.map(c => c.label)).toEqual(['Bez checkpointu: 13 plików do przeczytania', 'Z checkpointem: 3 pliki do przeczytania']);
+    expect(log.columns[1].layers.filter(l => l.text.endsWith('czytane') || l.text.endsWith('czytany')).length).toBe(2);
+    expect(vectors.columns.map(c => c.label)).toEqual(['Bez deletion vectors: zapisane 3 wiersze', 'Z deletion vectors: zapisany 1 wiersz']);
+    expect(shop.commits[2].add[0].rows.length).toBe(3);
+    expect(vectors.columns[1].layers.map(l => l.name)).toEqual(['part-a', 'wektor', 'part-c']);
+    // Analogia z zeszytem stoi przed nazwą mechanizmu, a szczegóły techniczne dopiero w ramce.
+    const prose = text('checkpoint-deletion-vectors');
+    expect(prose.indexOf('10 000 wpisów')).toBeLessThan(prose.indexOf('<b>checkpoint</b>'));
+    expect(prose.indexOf('<b>checkpoint</b>')).toBeLessThan(prose.indexOf('_last_checkpoint'));
+    expect(prose.indexOf('karteczkę')).toBeLessThan(prose.indexOf('<b>deletion vectors</b>'));
+    // To, czy wektory w ogóle działają na tabeli, jest w głównym toku, a nie tylko w ramce.
+    expect(section('checkpoint-deletion-vectors').some(b => b.type === 'p' && b.html.includes('Deletion vectors to opcja tabeli'))).toBe(true);
+  });
+  it('równoległe zapisy: cztery pary operacji, a oba joby walczą o commit 4', () => {
     const rows = tableBy('rownolegle-zapisy', 'Wynik');
-    expect(rows.map(r => r[0])).toEqual(delta.conflict.cases.map(c => c.label));
-    expect(rows.map(r => r[2].startsWith('Bez konfliktu'))).toEqual(delta.conflict.cases.map(c => c.ok));
-    expect(rows.map(r => r[2].startsWith('Konflikt'))).toEqual(delta.conflict.cases.map(c => !c.ok));
-    const lanes = figureOf('rownolegle-zapisy', 'lanes');
-    expect(lanes.lanes.map(l => l.steps.find(s => s.hot)!.where)).toEqual(['zapisuje numer 5', 'numer 5 jest zajęty']);
-    expect(lanes.lanes.map(l => l.steps[0].where)).toEqual(['wersja 4', 'wersja 4']);
+    expect(rows.map(r => r[0])).toEqual(shop.conflicts.map(c => c.pair));
+    expect(rows.map(r => r[2].startsWith('Bez konfliktu'))).toEqual([true, false, true, true]);
+    expect(rows.map(r => r[2].startsWith('Konflikt'))).toEqual(shop.conflicts.map(c => !c.ok));
+    const lanes = figuresOf('rownolegle-zapisy', 'lanes')[0];
+    expect(shop.commits.at(-1)!.version).toBe(3);
+    expect(lanes.lanes.map(l => l.steps.find(s => s.hot)!.where)).toEqual(['zapisuje numer 4', 'numer 4 jest zajęty']);
+    expect(lanes.lanes.map(l => l.steps[0].where)).toEqual(['wersja 3', 'wersja 3']);
     for (const lane of lanes.lanes) expect(lane.steps.length).toBe(3);
-    expect(commits.at(-1)!.version).toBe(4);
-    expect(section('rownolegle-zapisy').find(b => b.type === 'list' && b.ordered)).toMatchObject({ items: { length: delta.conflict.steps.length } });
+    expect(tableBy('rownolegle-zapisy', 'Litera').map(r => r[0])).toEqual(['Atomicity', 'Consistency', 'Isolation', 'Durability']);
+    expect(tableBy('rownolegle-zapisy', 'Wyjątek').length).toBe(6);
   });
-  it('MERGE: wynik dwóch klauzul, duplikat klucza i trzecia klauzula zgadzają się z modelem lekcji', () => {
-    const { target, source, duplicate } = delta.merge;
-    const on = { matched: true, notMatched: true, bySource: false };
-    const tag = (what: string) => (what.startsWith('zmieniony') ? 'updated' : what === 'wstawiony' ? 'inserted' : what === 'bez zmian' ? 'same' : what);
-    expect(tableBy('merge', 'Co się stało').map(r => [r[0], r[1], r[2], tag(r[3])])).toEqual(mergeRows(target, source, on).rows.map(r => [String(r.id), r.name, r.tier, r.tag]));
-    expect(tableBy('merge', 'Co się stało').map(r => r[3])).toEqual(['bez zmian', 'zmieniony, było: gold', 'bez zmian', 'zmieniony, było: bronze', 'wstawiony']);
+  it('MERGE: wynik dwóch klauzul, powtórka bez zmian, duplikat klucza i trzecia klauzula', () => {
+    const { target, source, duplicate } = shop.merge;
+    expect(tableBy('merge', 'Co się stało')).toEqual([
+      ['1', 'Ala', 'silver', 'bez zmian'],
+      ['2', 'Borys', 'silver', 'zmieniony, było: gold'],
+      ['3', 'Celina', 'bronze', 'bez zmian'],
+      ['4', 'Daria', 'gold', 'zmieniony, było: bronze'],
+      ['5', 'Emil', 'bronze', 'wstawiony']
+    ]);
     expect(minis('merge').map(t => t.rows.length)).toEqual([target.length, source.length]);
-    expect(mergeRows(target, [...source, duplicate], on).error).toBe(true);
+    // Ta sama paczka drugi raz: nic nie jest zmieniane ani wstawiane.
+    expect(tableBy('merge', 'Uruchomienie').map(r => r.slice(1))).toEqual([['2', '1'], ['0', '0']]);
+    const first = shop.runMerge(target, source);
+    const again = shop.runMerge(first.rows.map(({ id, name, tier, updatedAt }) => ({ id, name, tier, updatedAt })), source);
+    expect([first.updated, first.inserted, again.updated, again.inserted]).toEqual([2, 1, 0, 0]);
+    expect(again.rows.map(r => r.tier)).toEqual(first.rows.map(r => r.tier));
+    expect(shop.runMerge(target, [...source, duplicate]).ambiguous).toBe(true);
+    expect(shop.runMerge(target, source).ambiguous).toBe(false);
     expect(text('merge')).toContain(`<code>id = ${duplicate.id}</code>`);
-    const deleted = mergeRows(target, source, { ...on, bySource: true }).rows.filter(r => r.tag === 'deleted').map(r => r.name);
-    expect(deleted).toEqual(['Ala', 'Celina']);
-    expect(text('merge')).toContain('skasowałaby klientów: Ala i Celina');
-    expect(flat(code('merge').join(' '))).toBe(flat(delta.merge.lines.map(l => l.code).join(' ')));
+    expect(target.filter(t => !source.some(s => s.id === t.id)).map(t => t.name)).toEqual(['Ala', 'Celina']);
+    expect(text('merge')).toContain('skasowałaby wiersze klientów o imionach Ala i Celina');
+    expect(code('merge', 'sql')[0]).toContain('AND s.updated_at > t.updated_at');
   });
   it('schemat: cztery wyniki dla dwóch paczek i dwóch trybów', () => {
-    const rows = tableBy('schemat', 'Tryb zapisu');
-    expect(rows).toEqual(delta.schema.batches.flatMap(batch => delta.schema.modes.map(mode => {
-      const r = delta.schema.results[`${batch.id}|${mode.id}`];
-      return [batch.label, mode.label, r.ok ? 'Zapis przechodzi' : 'Zapis odrzucony', String(r.columns.length)];
-    })));
-    expect(rows.map(r => r.slice(2))).toEqual([['Zapis przechodzi', '4'], ['Zapis przechodzi', '4'], ['Zapis odrzucony', '4'], ['Zapis przechodzi', '5']]);
+    expect(tableBy('schemat', 'Tryb zapisu').map(r => r.slice(2))).toEqual([['Zapis przechodzi', '4'], ['Zapis przechodzi', '4'], ['Zapis odrzucony', '4'], ['Zapis przechodzi', '5']]);
+    expect(shop.schemaOutcome(shop.schema.batches[1].columns, true).columns.at(-1)).toBe('channel');
+    expect(code('schemat', 'python')[0]).toContain('.option("mergeSchema", "true")');
   });
-  it('time travel: status wersji w dniach 9 i 40 jest taki jak w modelu lekcji', () => {
-    const retention = { fileDays: delta.timeTravel.fileRetentionDays, logDays: delta.timeTravel.logRetentionDays };
-    expect(retention).toEqual({ fileDays: 7, logDays: 30 });
-    const label = (version: number, day: number, vacuum: boolean) => delta.timeTravel.statuses[versionStatus(commits, version, day, vacuum, retention)].label;
-    expect(tableBy('time-travel-vacuum', 'Dzień 40')).toEqual(commits.map(c => [`${c.version} (dzień ${c.day})`, label(c.version, 9, false), label(c.version, 9, true), label(c.version, 40, false)]));
-    expect(tableBy('time-travel-vacuum', 'Dzień 40').map(r => r.slice(1))).toEqual([
-      ['poza oknem', 'pliki usunięte', 'log usunięty'],
-      ['poza oknem', 'pliki usunięte', 'log usunięty'],
-      ['dostępna', 'dostępna', 'log usunięty'],
-      ['dostępna', 'dostępna', 'log usunięty'],
-      ['bieżąca', 'bieżąca', 'bieżąca']
+  it('time travel: status wersji w dniach 9 i 40, plik usuwany przez VACUUM i koszt retencji', () => {
+    expect(shop.retention).toEqual({ fileDays: 7, logDays: 30 });
+    expect(tableBy('time-travel-vacuum', 'Dzień 40')).toEqual([
+      ['0 (dzień 0)', 'poza oknem', 'pliki usunięte', 'log usunięty'],
+      ['1 (dzień 1)', 'poza oknem', 'pliki usunięte', 'log usunięty'],
+      ['2 (dzień 2)', 'dostępna', 'dostępna', 'log usunięty'],
+      ['3 (dzień 3)', 'bieżąca', 'bieżąca', 'bieżąca']
     ]);
-    for (const day of [9, 40]) expect(delta.timeTravel.days).toContain(day);
-    // Podpis tabeli: dnia 5 wszystkie wersje są dostępne, z VACUUM i bez.
-    for (const c of commits.slice(0, -1)) for (const vacuum of [false, true]) expect(label(c.version, 5, vacuum)).toBe('dostępna');
+    // Podpis tabeli: dnia 5 wszystkie starsze wersje są dostępne, z VACUUM i bez.
+    for (const c of shop.commits.slice(0, -1)) for (const vacuum of [false, true]) expect(shop.versionStatus(c.version, 5, vacuum)).toBe('dostępna');
     // Dnia 9 VACUUM kasuje tylko part-a, którego potrzebują wersje 0 i 1.
-    expect(vacuumed(commits, 9, retention.fileDays)).toEqual(['part-a.parquet']);
-    expect(commits.filter(c => snapshot(commits, c.version).files.some(f => f.path === 'part-a.parquet')).map(c => c.version)).toEqual([0, 1]);
-    expect(code('time-travel-vacuum')[0]).toBe(delta.timeTravel.lines.slice(0, 3).map(l => `${l.code};`).join('\n'));
-    for (const n of ['domyślnie 7 dni', 'domyślnie 30 dni', `<code>${delta.timeTravel.lines[4].code}</code>`]) expect(text('time-travel-vacuum')).toContain(n);
+    expect(shop.vacuumedOn(9)).toEqual(['part-a']);
+    expect(shop.commits.filter(c => replay(c.version).some(f => f.path === 'part-a')).map(c => c.version)).toEqual([0, 1]);
+    expect(text('time-travel-vacuum')).toContain('VACUUM skasował plik <code>part-a</code>, którego potrzebują wersje 0 i 1');
+    // VERSION AS OF 1 pokazuje pięć wierszy, w tym usunięte później zamówienie Emila.
+    expect(minis('time-travel-vacuum')[0].rows.map(r => r[1])).toEqual(['Ala', 'Borys', 'Celina', 'Daria', 'Emil']);
+    expect(minis('time-travel-vacuum')[0].rows[1][2]).toBe('new');
+    expect(tableBy('time-travel-vacuum', 'Stare pliki w magazynie')).toEqual([['7 dni', '140 GB', '240 GB'], ['30 dni', '600 GB', '700 GB']]);
+    expect([100 * 0.2 * 7, 100 * 0.2 * 30]).toEqual([140, 600]);
+    for (const n of ['domyślnie 7 dni', 'domyślnie 30 dni', '<code>VACUUM orders RETAIN 0 HOURS</code>']) expect(text('time-travel-vacuum')).toContain(n);
+    const timeline = figuresOf('time-travel-vacuum', 'lanes')[0].lanes[0].steps;
+    expect(timeline.map(s => s.name)).toEqual(['Dzień 0', 'Dzień 1', 'Dzień 2', 'Dzień 3', 'Dzień 9', 'Dzień 40']);
+    expect(timeline.filter(s => s.hot).map(s => s.where)).toEqual(['wersja 3: DELETE']);
   });
-  it('kompaktowanie: 24, 25 i 1 plik w magazynie, czyli 120, 240 i 120 MB', () => {
-    expect(tableBy('male-pliki-optimize', 'Dane w magazynie')).toEqual([
-      [delta.compaction.states[0].label, '24', '24', '120 MB'],
-      [delta.compaction.states[1].label, '1', '25', '240 MB'],
-      [delta.compaction.states[2].label, '1', '1', '120 MB']
-    ]);
-    expect(delta.compaction.states.map(s => [s.current, s.stored])).toEqual([[24, 24], [1, 25], [1, 1]]);
-    expect(delta.compaction.smallFiles * delta.compaction.smallMb).toBe(120);
+  it('kompaktowanie: orders z 2 plików do 1 bez zmiany wierszy oraz 24, 25 i 1 plik, czyli 120, 240 i 120 MB', () => {
+    const log = [...shop.commits, shop.optimizeCommit];
+    expect(tableBy('male-pliki-optimize', 'Wersja')).toEqual([['Przed OPTIMIZE', 'part-c, part-d', '4', '3'], ['Po OPTIMIZE', 'part-e', '4', '4']]);
+    expect(replay(4, log).map(f => f.path)).toEqual(['part-e']);
+    expect(replay(4, log).flatMap(f => f.rows).map(r => r.id).sort()).toEqual(replay(3).flatMap(f => f.rows).map(r => r.id).sort());
+    expect(tableBy('male-pliki-optimize', 'Dane w magazynie').map(r => r.slice(1))).toEqual([['24', '24', '120 MB'], ['1', '25', '240 MB'], ['1', '1', '120 MB']]);
+    expect(shop.compaction.smallFiles * shop.compaction.smallMb).toBe(120);
     expect(text('male-pliki-optimize')).toContain('tabela ma 24 pliki po 5 MB');
+    expect(text('male-pliki-optimize')).toContain('z 120 do 240 MB');
   });
   it('data skipping: filtr po kliencie 417 otwiera 4 z 4 plików bez układu i 1 z 4 po CLUSTER BY', () => {
-    const f = figureOf('data-skipping-clustering', 'partitions');
-    expect(f.filter.range).toEqual([delta.clustering.value, delta.clustering.value]);
-    expect(f.layouts.map(l => l.label)).toEqual(delta.clustering.layouts.map(l => l.label));
-    expect(f.layouts.map(l => l.parts)).toEqual(delta.clustering.layouts.map(l => l.files.map(file => [file.min, file.max])));
+    const f = figuresOf('data-skipping-clustering', 'partitions')[0];
+    expect(f.filter.range).toEqual([417, 417]);
     expect(f.layouts.map(l => scannedParts(l.parts, f.filter.range).filter(Boolean).length)).toEqual([4, 1]);
-    expect(flat(code('data-skipping-clustering')[0])).toBe(`${delta.clustering.query};`);
-    expect(text('data-skipping-clustering')).toContain('Trzy pliki odpadają');
+    expect(code('data-skipping-clustering', 'sql')[0]).toContain('WHERE customer_id = 417');
+    for (const n of ['trzeba otworzyć 4 z 4', 'Trzy pliki odpadają', 'Zostaje 1 z 4']) expect(text('data-skipping-clustering')).toContain(n);
+    expect(tableBy('data-skipping-clustering', 'Sposób').map(r => r[0])).toEqual(['Liquid clustering', 'Partycjonowanie', 'Z-ordering']);
   });
-  it('Change Data Feed: zapytanie i trzy wiersze zmian są z lekcji', () => {
-    expect(code('change-data-feed')).toEqual([`${delta.cdf.query};`]);
-    expect(tableBy('change-data-feed', '_change_type')).toEqual(delta.cdf.rows.map(r => [r.slice(0, 4).join(', '), r[4], r[5]]));
-    expect(tableBy('change-data-feed', '_change_type').map(r => r[1])).toEqual(['update_preimage', 'update_postimage', 'delete']);
+  it('platforma: trzy role na dwóch kontach, cztery rodzaje pracy i to, co analityk przeczyta', () => {
+    expect(tableBy('control-compute-storage', 'Rola').map(r => [r[1], r[2].split(':')[0]])).toEqual([['Cloud services', 'Control plane'], ['Virtual warehouses', 'Compute plane'], ['Database storage', 'Storage']]);
+    const [databricks, you] = figuresOf('control-compute-storage', 'clusters')[0].panels;
+    expect(databricks.nodes.map(n => n.name)).toEqual(['Control plane', 'Serverless compute plane']);
+    expect(you.nodes.map(n => n.name)).toEqual(['Classic compute plane']);
+    expect(you.shared).toContain('Storage');
+    expect(databricks.shared).toBeUndefined();
+    expect(tableBy('compute', 'Compute').length).toBe(4);
+    // Reguła odczytu policzona tutaj niezależnie: SELECT obejmuje obiekt, a USE jest tylko na schemacie sales.
+    const read = (covers: (t: { schema: string; name: string }) => boolean, use: boolean) =>
+      shop.uc.tables.filter(t => covers(t) && use && t.schema === 'sales').map(t => t.name).join(', ') || 'nic';
+    expect(tableBy('unity-catalog', 'Analityk przeczyta')).toEqual([
+      ['katalogu prod', 'tak', read(() => true, true)],
+      ['schemacie prod.sales', 'tak', read(t => t.schema === 'sales', true)],
+      ['tabeli prod.sales.orders', 'tak', read(t => t.schema === 'sales' && t.name === 'orders', true)],
+      ['katalogu prod', 'nie', read(() => true, false)]
+    ]);
+    expect(tableBy('unity-catalog', 'Analityk przeczyta').map(r => r[2])).toEqual(['orders, customers', 'orders, customers', 'orders', 'nic']);
+    const path = figuresOf('unity-catalog', 'path')[0];
+    expect(path.steps.map(s => s.options)).toEqual([['prod'], ['sales', 'finance', 'support'], ['orders', 'customers', 'landing (wolumen)']]);
+    expect(path.steps.map(s => s.options[s.pick])).toEqual(['prod', 'sales', 'orders']);
+    expect(code('unity-catalog', 'sql')[0].match(/GRANT/g)!.length).toBe(3);
   });
-  it('Change Data Feed: zakres jest domknięty, więc następny odczyt zaczyna się od wersji o jeden wyższej', () => {
-    const versions = delta.cdf.rows.map(r => Number(r[5]));
-    const [from, to] = [Math.min(...versions), Math.max(...versions)];
-    expect(delta.cdf.query).toContain(`${from}, ${to})`);
-    expect([from, to]).toEqual([2, 3]);
-    const applySteps = text('change-data-feed');
-    expect(applySteps).toContain(`po przetworzeniu wersji od ${from} do ${to} następny odczyt zaczyna się od wersji ${to + 1}`);
-    expect(applySteps).toContain(`Start od ${to} zastosowałby commit ${to} drugi raz`);
-    for (const type of ['insert', 'update_postimage', 'delete', 'update_preimage']) expect(applySteps).toContain(`<code>${type}</code>`);
+  it('Change Data Feed: trzy wiersze zmian wynikają z commitów 2 i 3, a zakres jest domknięty', () => {
+    expect(tableBy('change-data-feed', '_change_type')).toEqual([
+      ['2, Borys, new, 80', 'update_preimage', '2'],
+      ['2, Borys, paid, 80', 'update_postimage', '2'],
+      ['5, Emil, new, 310', 'delete', '3']
+    ]);
+    expect(shop.changesAt(1).map(c => [c.row.id, c.type])).toEqual([[4, 'insert'], [5, 'insert']]);
+    expect(code('change-data-feed', 'sql')[0]).toContain(`table_changes('orders', 2, 3)`);
+    const prose = text('change-data-feed');
+    expect(prose).toContain('po przetworzeniu wersji od 2 do 3 następny odczyt zaczyna się od wersji 4');
+    expect(prose).toContain('Start od 3 zastosowałby commit 3 drugi raz');
+    for (const type of ['insert', 'update_postimage', 'delete', 'update_preimage']) expect(prose).toContain(`<code>${type}</code>`);
   });
-  it('poprawki po przeglądzie: przykład kosztu MERGE jest możliwy, a skróty o blokadach i znaczniku zniknęły', () => {
+  it('pipeline: składnia z dokumentacji, trzy warstwy i jedna noc w czternastu krokach', () => {
+    const sql = code('lakeflow', 'sql').join('\n');
+    for (const piece of ['AS SELECT * FROM STREAM read_files(', '"/Volumes/prod/sales/landing/orders"', 'format => "json"', 'ON VIOLATION DROP ROW', 'CREATE FLOW orders_upsert AS AUTO CDC INTO', 'KEYS (id)', 'SEQUENCE BY updated_at', 'STORED AS SCD TYPE 1', 'CREATE OR REFRESH MATERIALIZED VIEW']) {
+      expect(sql).toContain(piece);
+    }
+    expect(tableBy('lakeflow', 'Warstwa').map(r => [r[0], r[2]])).toEqual([['Bronze', 'orders_bronze'], ['Silver', 'orders'], ['Gold', 'revenue_daily']]);
+    // Każda tabela z kodu pipeline'u jest na ilustracji całego pipeline'u.
+    const night = figuresOf('bundles-cicd', 'lanes')[0].lanes[0].steps.map(s => s.name);
+    for (const name of ['orders_bronze', 'orders_valid', 'orders', 'revenue_daily']) expect(night).toContain(name);
+    const recap = tableBy('bundles-cicd', 'Mechanizm');
+    expect(recap.length).toBe(14);
+    // Podsumowanie odsyła do każdej części o tabeli Delta i o platformie, z których korzysta pipeline.
+    const cited = new Set(recap.flatMap(r => [...r[2].matchAll(/\d+/g)].map(m => Number(m[0]))));
+    for (const sectionId of ['platforma', 'log-transakcyjny', 'rownolegle-zapisy', 'merge', 'time-travel-vacuum', 'male-pliki-optimize', 'data-skipping-clustering', 'compute', 'unity-catalog', 'change-data-feed', 'lakeflow', 'bundles-cicd']) {
+      expect(cited.has(partOf(sectionId)), sectionId).toBe(true);
+    }
+    expect(code('bundles-cicd', 'yaml')[0]).toContain('service_principal_name');
+  });
+  it('porównanie: jedenaście analogii z zakończeniem, siedem nazw Microsoft i cztery rekomendacje', () => {
+    const analogies = tableBy('wybor-platformy', 'Gdzie analogia się kończy');
+    expect(analogies.map(r => r[0])).toEqual([
+      'Mikropartycje', 'Pruning', 'Automatic Clustering', 'Time Travel i Fail-safe', 'Streams', 'Tasks', 'Virtual warehouses', 'Baza, schemat, tabela', 'Role i granty',
+      'Modele incremental w dbt', 'Projekt dbt'
+    ]);
+    for (const row of analogies) expect(row[2].length, row[0]).toBeGreaterThan(20);
+    const names = section('microsoft').flatMap(b => (b.type === 'p' ? [b.html.match(/^<b>([^<]+)<\/b>/)?.[1]] : [])).filter(Boolean);
+    expect(names).toEqual(['ADLS Gen2', 'Azure Data Factory', 'Azure Databricks', 'Microsoft Fabric', 'OneLake', 'Fabric Lakehouse i Warehouse', 'Power BI semantic model']);
+    const picks = section('wybor-platformy').flatMap(b => (b.type === 'p' ? [b.html.match(/^<b>Rekomendacja: (.+?)\.<\/b>/)?.[1]] : [])).filter(Boolean);
+    expect(picks).toEqual(['Snowflake', 'Databricks', 'Microsoft Fabric', 'nie migrować']);
+  });
+  it('wersje Databricks Runtime stoją tylko w tabeli wersji w ostatniej części', () => {
+    expect(tableBy('wybor-platformy', 'Od wersji Databricks Runtime')).toEqual(versions.map(v => [v.feature, v.since, String(partOf(v.where))]));
+    expect(versions.length).toBe(15);
+    const numbered = /\d{2}\.\d( LTS)?|Runtime \d/;
+    for (const s of chapter.sections.filter(x => x.id !== 'wybor-platformy')) expect(JSON.stringify(s), s.id).not.toMatch(numbered);
+    expect(JSON.stringify([chapter.lead, chapter.keyPoints, chapter.glossary, chapter.misconceptions])).not.toMatch(numbered);
+    // Każda część, która odkłada numer wersji na później, wskazuje tabelę wersji.
+    for (const sectionId of new Set(versions.map(v => v.where))) {
+      if (sectionId !== 'wybor-platformy') expect(JSON.stringify(section(sectionId)), sectionId).toContain(`w części ${partOf('wybor-platformy')}`);
+    }
+  });
+  it('każdy most do Snowflake albo dbt mówi, gdzie analogia się kończy', () => {
+    const bridges = chapter.sections.flatMap(s => s.blocks).flatMap(b => (b.type === 'callout' && b.tone === 'known' ? [b] : []));
+    expect(bridges.length).toBeGreaterThanOrEqual(15);
+    for (const bridge of bridges) {
+      expect(bridge.html.length, bridge.title).toBeGreaterThanOrEqual(2);
+      expect(bridge.html.slice(1).join(' '), bridge.html[0].slice(0, 50)).toMatch(/analogi|Różnica/i);
+    }
+  });
+  it('ma ilustrację albo tabelę w każdej części i kod w trzech językach', () => {
+    for (const s of chapter.sections) expect(s.blocks.some(b => b.type === 'figure' || b.type === 'table' || b.type === 'tables'), s.id).toBe(true);
+    const langs = new Set(chapter.sections.flatMap(s => s.blocks).flatMap(b => (b.type === 'code' ? [b.lang] : [])));
+    for (const lang of ['sql', 'python', 'yaml', 'plan']) expect(langs.has(lang as 'sql')).toBe(true);
+  });
+  it('poprawki po przeglądzie PR #37 zostały: koszt MERGE, blokady, deletion vectors i PURGE', () => {
     // 10 wierszy nie może leżeć w 500 plikach. Przykład mówi o 500 wierszach, każdy w innym pliku.
     expect(text('merge')).toContain('paczka zmienia 500 wierszy, a każdy leży w innym pliku');
     expect(text('merge')).not.toMatch(/10 wierszy/);
-    const whole = JSON.stringify(chapter);
     for (const gone of ['Nie ma serwera, który mógłby trzymać blokadę', 'Blokad nie ma.', 'zapisuje znacznik obok pliku', 'nadal jest konfliktem']) expect(whole).not.toContain(gone);
-    for (const kept of ['REORG TABLE … APPLY (PURGE)', 'mutual exclusion']) expect(whole).toContain(kept);
-    expect(chapter.lead.join(' ')).toMatch(/MP3.*wolumenie Unity Catalog.*Parquet to format jednego pliku/);
-  });
-  it('architektura: części platformy leżą na tych kontach co w lekcji', () => {
-    const [databricks, you] = figureOf('control-compute-storage', 'clusters').panels;
-    const names = (owner: string) => delta.arch.boxes.filter(b => b.owner === owner && b.id !== 'storage').map(b => b.name);
-    expect(databricks.nodes.map(n => n.name)).toEqual(names('databricks'));
-    expect(you.nodes.map(n => n.name)).toEqual(names('you'));
-    expect(delta.arch.boxes.find(b => b.id === 'storage')!.owner).toBe('you');
-    expect(you.shared).toContain('Storage');
-    expect(databricks.shared).toBeUndefined();
-    // Warstwy platformy i numery części, które je opisują.
-    const part = (sectionId: string) => chapter.sections.findIndex(s => s.id === sectionId) + 1;
-    expect(tableBy('platforma', 'Warstwa')).toEqual(delta.stack.layers.map((l, i) => [l.name, l.what, ['części 1–9', 'części 11 i 12', 'część 13', 'część 14', 'części 14 i 15'][i]]));
-    expect(['change-data-feed', 'control-compute-storage', 'compute', 'unity-catalog', 'lakeflow', 'bundles-cicd'].map(part)).toEqual([9, 11, 12, 13, 14, 15]);
-  });
-  it('compute: cztery rodzaje pracy i wybór compute są z lekcji', () => {
-    expect(tableBy('compute', 'Compute')).toEqual(delta.compute.cases.map(c => [c.label.replace(/ → /g, ', '), c.pick]));
-  });
-  it('Unity Catalog: to, co analityk przeczyta, wynika z reguły odczytu z lekcji', () => {
-    const read = (grant: 'catalog' | 'schema' | 'table', use: boolean) => delta.uc.objects.filter(o => canRead(o, grant, { catalog: use, salesSchema: use })).map(o => o.name).join(', ') || 'nic';
-    expect(tableBy('unity-catalog', 'Analityk przeczyta')).toEqual([
-      ['katalogu prod', 'tak', read('catalog', true)],
-      ['schemacie prod.sales', 'tak', read('schema', true)],
-      ['tabeli prod.sales.orders', 'tak', read('table', true)],
-      ['katalogu prod', 'nie', read('catalog', false)]
-    ]);
-    expect([read('catalog', true), read('table', true), read('catalog', false)]).toEqual(['orders, customers', 'orders', 'nic']);
-    const path = figureOf('unity-catalog', 'path');
-    expect(path.steps.map(s => s.options)).toEqual([[delta.uc.catalog], delta.uc.schemas, ['orders', 'customers', 'raw_files (wolumen)']]);
-    expect(path.steps.map(s => s.options[s.pick])).toEqual(['prod', 'sales', 'orders']);
-  });
-  it('kod pipeline\'u i bundle\'a to kod z lekcji, a przepływ wdrożenia ma te same kroki', () => {
-    expect(flat(code('lakeflow')[0])).toBe(flat(delta.lakeflow.lines.map(l => l.code).join(' ')));
-    expect(code('bundles-cicd')).toEqual([delta.deploy.lines.map(l => l.code).join('\n')]);
-    const flow = section('bundles-cicd').find(b => b.type === 'list' && b.ordered);
-    if (flow?.type !== 'list') throw new Error('brak listy kroków wdrożenia');
-    expect(flow.items).toEqual(delta.deploy.flow.map(f => `<b>${f.step}:</b> ${f.text}.`));
-  });
-  it('Microsoft: droga danych ma te same etapy co w lekcji, a każda z siedmiu nazw ma swój akapit', () => {
-    const lane = figureOf('microsoft', 'lanes').lanes[0];
-    expect(lane.steps.map(s => s.name)).toEqual(delta.microsoft.chain);
-    expect(lane.steps.filter(s => s.hot).map(s => s.name)).toEqual(['ADLS / OneLake']);
-    const names = section('microsoft').flatMap(b => (b.type === 'p' ? [b.html.match(/^<b>([^<]+)<\/b>/)?.[1]] : [])).filter(Boolean);
-    expect(names).toEqual(delta.microsoft.items.map(x => x.name));
-    expect(names.length).toBe(7);
-  });
-  it('porównanie platform i cztery rekomendacje są takie jak w lekcji', () => {
-    const blocks = section('wybor-platformy');
-    for (const d of delta.compare.dims) {
-      const at = blocks.findIndex(b => b.type === 'h3' && b.text === d.label);
-      expect(at, d.label).toBeGreaterThan(-1);
-      const items = blocks[at + 1];
-      if (items.type !== 'list') throw new Error(`brak listy po nagłówku ${d.label}`);
-      // Jedyna różnica względem lekcji: tekst mówi o sobie „rozdział", a nie „lekcja".
-      const fabric = d.fabric.replace('co w tej lekcji', 'co w tym rozdziale').replace('w Fabric tu nie sprawdzałem', 'w Fabric nie sprawdzano');
-      expect(items.items).toEqual([`<b>Snowflake.</b> ${d.snowflake}`, `<b>Databricks.</b> ${d.databricks}`, `<b>Fabric.</b> ${fabric}`]);
+    for (const kept of ['REORG TABLE … APPLY (PURGE)', 'mutual exclusion', 'UPDATE</b> robi dwie rzeczy: unieważnia starą wersję wiersza i zapisuje nową do nowego pliku danych', 'Te warunki to rozumowanie projektowe', 'Te cztery kroki to rozumowanie projektowe']) {
+      expect(whole).toContain(kept);
     }
-    expect(JSON.stringify(chapter.sections)).not.toMatch(/lekcj|sprawdzałem/i);
-    const picks = blocks.flatMap(b => (b.type === 'p' ? [b.html.match(/^<b>Rekomendacja: (.+?)\.<\/b>/)?.[1]] : [])).filter(Boolean);
-    expect(picks).toEqual(delta.choose.cases.map(c => c.options[c.correct]));
-    expect(picks.slice(0, 3)).toEqual(['Snowflake', 'Databricks', 'Microsoft Fabric']);
+  });
+  it('nowe źródła przebudowy są na liście, a temat nadal nie udaje pomiarów', () => {
+    const urls = chapter.sources.map(s => s.url);
+    for (const url of ['https://docs.databricks.com/aws/en/lakehouse/medallion', 'https://docs.databricks.com/aws/en/ldp/cdc', 'https://docs.databricks.com/aws/en/ingestion/cloud-object-storage/auto-loader/', 'https://docs.getdbt.com/docs/build/incremental-models', 'https://parquet.apache.org/docs/overview/']) {
+      expect(urls).toContain(url);
+    }
+    expect(chapter.sourcesNote).toContain('żadna liczba w rozdziale nie jest pomiarem');
+    expect(whole).not.toMatch(/zmierzy|pomiar wykazał/);
+    // Tabele z wymyślonymi liczbami są podpisane jako ilustracje.
+    for (const [sectionId, column] of [['log-transakcyjny', 'Akcje w commicie'], ['merge', 'Co się stało'], ['time-travel-vacuum', 'Dzień 40'], ['time-travel-vacuum', 'Stare pliki w magazynie'], ['male-pliki-optimize', 'Dane w magazynie'], ['change-data-feed', '_change_type']]) {
+      const found = section(sectionId).find(b => b.type === 'table' && b.columns.includes(column));
+      if (found?.type !== 'table') throw new Error(`brak tabeli ${column}`);
+      expect(found.caption, column).toMatch(/^Ilustracja/);
+    }
+  });
+  it('nie mówi o sobie „lekcja” i nie używa haseł z dymkami, których PDF nie pokaże', () => {
+    // Nota o źródłach wymienia sekcje „Lekcja 08” i „Lekcja 10” pliku verified-facts, więc jest poza tym sprawdzeniem.
+    expect(JSON.stringify([chapter.lead, chapter.sections, chapter.keyPoints, chapter.glossary, chapter.misconceptions])).not.toMatch(/lekcj|sprawdzałem/i);
+    expect(whole).not.toContain('<term');
   });
   it('nie używa strzałek, których nie ma w czcionkach osadzanych w PDF', () => {
-    expect(JSON.stringify(chapter)).not.toMatch(/[→←↔⇒]/);
+    expect(whole).not.toMatch(/[→←↔⇒]/);
   });
   it('błędne przekonania nie powtarzają dosłownie tytułów ramek z treści', () => {
     const titles = chapter.sections.flatMap(s => s.blocks).flatMap(b => (b.type === 'callout' ? [b.title] : []));
     for (const m of chapter.misconceptions) for (const title of titles) expect(m.myth.includes(title) || title.includes(m.myth), m.myth).toBe(false);
   });
-  it('treść główna rozdziału jest krótsza od lekcji', () => {
-    const main = wordCount({ ...chapter, keyPoints: [], glossary: [], misconceptions: [] });
-    const strings: string[] = [];
-    const walk = (v: unknown): void => {
-      if (typeof v === 'string') strings.push(v);
-      else if (Array.isArray(v)) v.forEach(walk);
-      else if (v && typeof v === 'object') Object.values(v).forEach(walk);
-    };
-    walk({ ...delta });
-    const lessonWords = strings.join(' ').replace(/<[^>]+>/g, ' ').split(/\s+/).filter(Boolean).length;
-    expect(main).toBeLessThan(lessonWords);
-  });
+  // Tego rozdziału nie dotyczy test „treść główna krótsza od lekcji”. Po przebudowie to samodzielny podręcznik
+  // od podstaw, bez limitu długości (decyzja Macieja z 2026-11-29), a nie skrót lekcji 08.
 });
 
 describe('Knowledge Base: liczby w tekście rozdziału Apache Spark Fundamentals wynikają z danych lekcji', () => {
